@@ -18,18 +18,13 @@ CUDA_VISIBLE_DEVICES="" "$python_bin" -m unittest -v utils.test_a146_guarded_pan
   2>&1 | tee -a "$root/tests.log" || exit 1
 
 wait_gpu() {
-  local device=$1 free apps quiet=0
-  while (( quiet < 2 )); do
+  local device=$1 free
+  while :; do
     free=$(nvidia-smi -i "$device" --query-gpu=memory.free --format=csv,noheader,nounits) || return 2
-    apps=$(nvidia-smi -i "$device" --query-compute-apps=pid --format=csv,noheader,nounits) || return 2
     [[ "$free" =~ ^[[:space:]]*[0-9]+[[:space:]]*$ ]] || return 2
-    if [[ "$free" -ge 6144 ]] && ! grep -Eq '^[[:space:]]*[0-9]+[[:space:]]*$' <<<"$apps"; then
-      quiet=$((quiet+1))
-    else
-      quiet=0
-      printf 'A151 WAIT gpu=%s occupied or under 6 GiB free\n' "$device"
-    fi
-    (( quiet >= 2 )) || sleep 10
+    [[ "$free" -ge 6144 ]] && return 0
+    printf 'A151 WAIT gpu=%s free=%s MiB (need 6144 MiB)\n' "$device" "$free"
+    sleep 10
   done
 }
 
@@ -39,6 +34,12 @@ lane() {
   for job in "$@"; do
     host=${job%%:*}
     task=${job#*:}
+    local summary="$root/${host}_${task}/summary.json"
+    if [[ -f "$summary" ]] && "$python_bin" -c \
+      'import json,sys; sys.exit(json.load(open(sys.argv[1])).get("status") != "complete")' "$summary"; then
+      printf 'A151 REUSE %s %s\n' "$host" "$task"
+      continue
+    fi
     wait_gpu "$device" || return
     printf 'A151 START gpu=%s %s %s\n' "$device" "$host" "$task"
     CUDA_VISIBLE_DEVICES="$device" "$python_bin" -u -m utils.diag_a151_existing_settings_screen "$host" "$task" --root "$root" \
