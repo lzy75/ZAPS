@@ -29,6 +29,9 @@ DIAGNOSTIC_IDS = ('00010','00014','00018')
 DPS_PROBES = (99,74,49,24,0)
 METRICS = parent.METRICS
 REPLAY_LIMIT = dict(psnr=.002,ssim=.0002,lpips=.0002,raw_mse=2e-6)
+PROJECTION_CELL = 'sr_audit_pigdm_super_resolution'
+PROJECTION_RETRY = PROJECTION_CELL+'_r1'
+PROJECTION_ERROR = 'AttributeError("module \'utils.diag_a151_existing_settings_screen\' has no attribute \'audit\'")'
 
 
 def holdout_inputs(host,task,images,a102,a149,a153):
@@ -163,8 +166,8 @@ def pigdm_projection_probe(record):
     def observe(geom,t,before,projected,supported,support):
         row=dict(t=t, active_support_fraction=float(support.float().mean()))
         for key,image in (('before',before),('null_projected',projected),('support_restored',supported)):
-            magnitude=screen.audit.norm(image)
-            response=screen.audit.norm(geom.view.H(image))
+            magnitude=audit.norm(image)
+            response=audit.norm(geom.view.H(image))
             row[key]=dict(image_norm=magnitude,observation_norm=response,
                           relative_response=response/max(magnitude,1e-30))
         record.append(row)
@@ -365,9 +368,14 @@ def matrix(root):
     matrix=[]
     for mode,cells in (('holdout',HOLDOUT),('sr_audit',DIAGNOSTICS)):
         for host,task in cells:
-            path=root/f'{mode}_{host}_{task}'/'summary.json'
+            name=f'{mode}_{host}_{task}'
+            path=root/name/'summary.json'
+            retry=root/PROJECTION_RETRY/'summary.json'
+            if name==PROJECTION_CELL and retry.is_file():
+                path=retry
             report=files.read(path) if path.is_file() else dict(status='missing')
-            row=dict(mode=mode,host=host,task=task,status=report['status'],completed_cases=len(report.get('cases',[])))
+            row=dict(mode=mode,host=host,task=task,status=report['status'],
+                     completed_cases=len(report.get('cases',[])),source=str(path))
             if report['status']=='complete':
                 row.update(report['group'],cost=report['cost'])
             if report.get('error'):
@@ -388,6 +396,8 @@ def main():
     parser.add_argument('--root',type=Path,default=ROOT)
     parser.add_argument('--images',type=Path,default=Path('/home/lzy/FFHQ/00000/00000'))
     parser.add_argument('--gpu',type=int)
+    parser.add_argument('--retry-projection',action='store_true',
+                        help='Run only the known failed PiGDM projection audit in a new cell directory')
     args=parser.parse_args()
     root=args.root.resolve()
     if any(root.is_relative_to(p) or p.is_relative_to(root) for p in (parent.ROOT,temporal.ROOT,transfer.ROOT,screen.ROOT)):
@@ -396,7 +406,14 @@ def main():
         raise SystemExit(0 if matrix(root) else 1)
     if (args.host,args.task) not in (HOLDOUT if args.mode=='holdout' else DIAGNOSTICS) or args.gpu is None:
         parser.error('register a cell and GPU')
-    execute(args.host,args.task,args.mode,root/f'{args.mode}_{args.host}_{args.task}',args.gpu,args.images.resolve())
+    cell=f'{args.mode}_{args.host}_{args.task}'
+    if args.retry_projection:
+        files.require(cell==PROJECTION_CELL,'Only the PiGDM projection audit has this retry mode')
+        previous=files.read(root/cell/'summary.json')
+        files.require(previous['status']=='failed' and previous.get('cases')==[] and
+                      previous.get('error')==PROJECTION_ERROR,'Previous failure does not match the projection bug')
+        cell=PROJECTION_RETRY
+    execute(args.host,args.task,args.mode,root/cell,args.gpu,args.images.resolve())
 
 
 if __name__=='__main__':
