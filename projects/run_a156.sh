@@ -2,8 +2,8 @@
 set -uo pipefail
 
 base=2a5932525c5933547c374c81c928bffcf9de15f6
-revision=dcf1cf059c2b4bb0e3f5b48e761ed37bd163b84e
-experiment_ref=refs/heads/lzy75/a156-frozen-strong-scalar
+revision=0c762c4671a5bc1bad5e29cc1056ba33cd1748ae
+experiment_ref=refs/heads/lzy75/a156-frozen-strong-scalar-a154-schema
 checkout=${A156_SERVER_CHECKOUT:-"$HOME/ZAPS"}
 python_bin=${A156_PYTHON_BIN:-${PYTHON_BIN:-/home/lzy/anaconda3/bin/python}}
 default_parent=/data0/lzy/ZAPS-results/diag_a154_depth_holdout_sr_audit
