@@ -141,6 +141,29 @@ fetch_experiment() {
     return "$rc"
 }
 
+run_a156_module() {
+    # Older Dynamo builds its rules from the live Torch API objects. Build the
+    # rule map before the A156 VJP/JVP guards enter scope in either process.
+    "$python_path" -u -c '
+import runpy
+import sys
+from importlib.util import find_spec
+
+import torch
+
+vision = find_spec("torchvision")
+print(f"A156 Python {sys.version.split()[0]} {sys.executable}")
+print(f"A156 Torch {torch.__version__} {torch.__file__}")
+print(f"A156 TorchVision {vision.origin if vision else None}")
+
+from torch._dynamo import trace_rules
+
+trace_rules.get_torch_obj_rule_map()
+print(f"A156 Dynamo rule map initialized {trace_rules.__file__}")
+runpy.run_module(sys.argv.pop(1), run_name="__main__", alter_sys=True)
+' "$@"
+}
+
 (
     set -Eeuo pipefail
     mark_stage 'fetch experiment branch'
@@ -173,7 +196,7 @@ fetch_experiment() {
     export MKL_THREADING_LAYER=GNU
     unset MKL_SERVICE_FORCE_INTEL
     cd "$worktree/projects"
-    CUDA_VISIBLE_DEVICES='' "$python_path" -u -m unittest -v \
+    CUDA_VISIBLE_DEVICES='' run_a156_module unittest -v \
         utils.test_a156_frozen_strong_scalar_2x2 utils.test_shared_prefix_feedback_runtime \
         utils.test_a153_depth_transfer utils.test_a145_temporal_panel
     mark_stage 'GPU resource preflight'
@@ -187,7 +210,7 @@ fetch_experiment() {
         exit 1
     fi
     mark_stage 'A156 driver'
-    CUDA_VISIBLE_DEVICES="$gpu" "$python_path" -u -m utils.diag_a156_frozen_strong_scalar_2x2 \
+    CUDA_VISIBLE_DEVICES="$gpu" run_a156_module utils.diag_a156_frozen_strong_scalar_2x2 \
         --root "$run" --parent "$parent" --gpu "$gpu" --history-evidence "$history"
 ) 2>&1 | tee -a "$run/run.log"
 codes=("${PIPESTATUS[@]}")
