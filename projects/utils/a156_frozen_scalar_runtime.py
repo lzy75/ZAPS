@@ -7,6 +7,7 @@ import time
 from unittest.mock import patch
 
 from utils import diag_a154_depth_holdout_sr_audit as a154
+from utils.shared_prefix_feedback_runtime_multinoise import case_sigma
 
 files, clock, panel = a154.files, a154.clock, a154.panel
 runtime = a154.zaps
@@ -175,7 +176,8 @@ def run_suffix(model, op, y, case, arm, prefix, counts):
     with model.model.register_forward_pre_hook(before_step), \
             patch.object(runtime, '_custom_suffix', custom_suffix), \
             patch.object(runtime.scalar_rule, 'select', select), \
-            patch.object(runtime.repaired, 'exact_diagonal_with_native_straight_through', diagonal):
+            patch.object(runtime.repaired, 'exact_diagonal_with_native_straight_through', diagonal), \
+            case_sigma(case['sigma']):
         output, detail = runtime.run_suffix(model, op, y, case, upstream, prefix)
 
     grid = prefix['entry']['tau'].tolist()[::-1]
@@ -192,6 +194,7 @@ def run_suffix(model, op, y, case, arm, prefix, counts):
         accepted = int(row['status'] == 'CLOSED_DIAGONAL_ACCEPTED')
         files.require(costs['k1_accepted'] == accepted <= int(control == 'K1') and
                       costs['forwards'] == costs['forward_attempts'] == 1 and row['step'] == index and
+                      target['sigma'] == case['sigma'] and (mode == 'original' or target['omega'] == 1.) and
                       row['scalar']['gamma'] == target['gamma'] and row['scalar']['weight'] == target['omega'],
                       'A156 step target or budget differs')
         row.update(**target, counts=costs, updates=accepted)
