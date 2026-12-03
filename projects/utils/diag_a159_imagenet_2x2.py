@@ -49,7 +49,7 @@ def qualify(data, checkpoint, motion, config, manifest):
     sha = frozen.protocol.CHECKPOINTS['imagenet']['sha256']
     grid = rt.panel.schedule('zaps')[0]
     files.require(sha == reference['checkpoint_sha256_verified_in_prior_upload'] and
-                  grid == reference['actual_timesteps_ascending'],
+                  grid[::-1] == reference['actual_timesteps_ascending'],
                   'ImageNet reference checkpoint or actual time grid differs')
     manifest['images'] = frozen.frozen_images(data)
     manifest['checkpoint'] = frozen.checked_ref(checkpoint, sha)
@@ -60,7 +60,7 @@ def qualify(data, checkpoint, motion, config, manifest):
     config.update(dataset='imagenet', sigma=frozen.SIGMA, cohort_source=frozen.PANEL_SOURCE,
                   checkpoint=manifest['checkpoint'], model_config=ImageNetDiffusionModel.MODEL_CONFIG,
                   diffusion=dict(steps=1000, beta_start=1e-4, beta_end=.02, schedule='linear'),
-                  grid=grid, arm_order='rotate by task index plus image index',
+                  grid=grid, grid_order='descending execution order', arm_order='rotate by task index plus image index',
                   observation='y = H(x) + 0.05 e, float32 CPU e from a private generator seeded with 1000 + image ID',
                   sampler_seed='1000 + image ID',
                   preprocessing='modules.main_single.load_image_as_tensor: RGB, LANCZOS 256x256, [-1,1]',

@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 import io
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -98,6 +99,41 @@ class A159Tests(unittest.TestCase):
                 redirect_stdout(output):
             a159.main()
         self.assertIn('"status": "passed"', output.getvalue())
+
+    def test_qualification_maps_real_imagenet_manifest_to_a156_execution_grid(self):
+        import numpy as np
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            checkpoint, motion = root / 'imagenet.pt', root / 'motion.npy'
+            np.save(motion, np.zeros((61, 61), dtype=np.float32))
+            images = {image_id: dict(path=str(root / f'{image_id}.png'), sha256=digest)
+                      for image_id, digest in frozen.IMAGE_HASHES.items()}
+            real_checked_ref = frozen.checked_ref
+
+            def checked_ref(path, expected):
+                if path == checkpoint:
+                    self.assertEqual(expected, frozen.protocol.CHECKPOINTS['imagenet']['sha256'])
+                    return dict(path=str(path), sha256=expected)
+                return real_checked_ref(path, expected)
+
+            def git(command, *_args):
+                return '' if command == 'status' else 'fixture'
+
+            config, manifest = dict(tasks={}), {}
+            with patch.object(a159.ev, 'git', git), \
+                    patch.object(a159.subprocess, 'run', return_value=SimpleNamespace(returncode=0)), \
+                    patch.object(frozen, 'frozen_images', return_value=images), \
+                    patch.object(frozen, 'checked_ref', checked_ref), \
+                    patch.object(frozen, 'MOTION_SHA', files.digest(motion)):
+                kernels = a159.qualify(root, checkpoint, motion, config, manifest)
+            self.assertEqual(config['grid'], rt.panel.schedule('zaps')[0])
+            self.assertEqual(config['grid'][0], 999)
+            self.assertEqual(config['grid'][-1], 0)
+            self.assertEqual([config['tasks'][task]['sampler']['lr'] for task in a159.TASKS], [.01, .01])
+            self.assertEqual([len(config['tasks'][task]['cases']) for task in a159.TASKS], [10, 10])
+            self.assertIsNone(kernels['gaussian_deblur'])
+            self.assertEqual(kernels['motion_deblur'].shape, (61, 61))
 
     def test_formal_uses_all_cases_and_checks_batch_cost(self):
         with tempfile.TemporaryDirectory() as temporary:

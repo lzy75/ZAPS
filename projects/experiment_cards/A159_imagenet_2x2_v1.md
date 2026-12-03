@@ -63,7 +63,7 @@
 ## 5. 预检与归档接口
 
 - 入口为 `projects/utils/diag_a159_imagenet_2x2.py`，模块名 `utils.diag_a159_imagenet_2x2`。在 `projects/` 下，`--check` 只做 CPU 输入和依赖验证。数据、权重与核可通过 `--data`、`--checkpoint`、`--motion-kernel` 或 `A159_DATA`、`A159_CHECKPOINT`、`A159_MOTION_KERNEL` 指定，同一身份哈希适用于所有路径。
-- 正式输出约定为 `/data0/lzy/ZAPS-results/diag_a159_imagenet_2x2/<run_id>/`，以 `--root` 显式指定新目录。物理设备由 `--gpu` 或 `A159_GPU` 指定，默认 0，并与唯一的 `CUDA_VISIBLE_DEVICES` 一致。默认 checkpoint 来自已有服务器模型目录，默认运动核来自 A102 原结果目录。传输使用远端分支锁定的全 SHA 和独立 detached worktree。
+- 正式输出约定为 `/data0/lzy/ZAPS-results/diag_a159_imagenet_2x2/<run_id>/`，以 `--root` 显式指定新目录。物理设备由 `--gpu` 或 `A159_GPU` 指定，默认 0，并与唯一的 `CUDA_VISIBLE_DEVICES` 一致。默认 checkpoint 位于 `/home/lzy/ZAPS/projects/modules/models/256x256_diffusion_uncond.pt`，默认运动核位于 `/data0/lzy/ZAPS-results/diag_shared_prefix_feedback/A102_20261110/motion_kernel.npy`。传输使用远端分支锁定的全 SHA 和独立 detached worktree。
 - 根目录保存卡片快照、`resolved_config.json`、`status.json`、`gate.json`、`manifest.json`、`cost_ledger.json`、`paired_per_image.csv`、`summary.json`、`SUMMARY.txt`。交付命令将完整 stdout/stderr 记录至同根 `run.log`。 `inputs/<task>/<id>/` 保存观测基底，`cases/<task>/<case_key>/` 保存 `run.json`、`observation.pt` 及四个逐步 trace。记录原始失败与实际计数，验收要求两个任务各 10 组完整四臂、逐步门控通过且账本闭合。
 
 ## 6. 评审记录
