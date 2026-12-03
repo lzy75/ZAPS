@@ -15,27 +15,27 @@ class ResourceShortage(RuntimeError):
         super().__init__('; '.join(report['shortages']))
 
 
-def evaluate(gpu_free, disk_free):
+def evaluate(gpu_free, disk_free, *, minimum_gpu_free=MIN_GPU_FREE):
     shortages = []
-    if gpu_free < MIN_GPU_FREE:
-        shortages.append(f'GPU free {gpu_free/GIB:.2f} GiB < required {MIN_GPU_FREE/GIB:g} GiB')
+    if gpu_free < minimum_gpu_free:
+        shortages.append(f'GPU free {gpu_free/GIB:.2f} GiB < required {minimum_gpu_free/GIB:g} GiB')
     if disk_free < MIN_DISK_FREE:
         shortages.append(f'Output disk free {disk_free/GIB:.2f} GiB < required {MIN_DISK_FREE/GIB:g} GiB')
     return dict(passed=not shortages, gpu_free_bytes=gpu_free, disk_free_bytes=disk_free,
-                required_gpu_free_bytes=MIN_GPU_FREE, required_disk_free_bytes=MIN_DISK_FREE,
+                required_gpu_free_bytes=minimum_gpu_free, required_disk_free_bytes=MIN_DISK_FREE,
                 shortages=shortages)
 
 
-def check(torch, root):
+def check(torch, root, *, minimum_gpu_free=MIN_GPU_FREE, experiment='A126'):
     files.require(torch.cuda.is_available() and torch.cuda.device_count()==1,
                   'Allocate exactly one visible CUDA GPU')
     ancestor=Path(root)
     while not ancestor.exists():
         ancestor=ancestor.parent
-    report=evaluate(torch.cuda.mem_get_info()[0], shutil.disk_usage(ancestor).free)
-    print(f'A126 RESOURCES: GPU free={report["gpu_free_bytes"]/GIB:.2f} GiB '
-          f'(need {MIN_GPU_FREE/GIB:g}); output disk={report["disk_free_bytes"]/GIB:.2f} GiB '
-          f'(need {MIN_DISK_FREE/GIB:g}); output={root}', flush=True)
+    report=evaluate(torch.cuda.mem_get_info()[0], shutil.disk_usage(ancestor).free, minimum_gpu_free=minimum_gpu_free)
+    print(f'{experiment} RESOURCES: GPU free={report["gpu_free_bytes"]/GIB:.2f} GiB '
+          f'(need {report["required_gpu_free_bytes"]/GIB:g}); output disk={report["disk_free_bytes"]/GIB:.2f} GiB '
+          f'(need {report["required_disk_free_bytes"]/GIB:g}); output={root}', flush=True)
     if not report['passed']:
         raise ResourceShortage(report)
     return report

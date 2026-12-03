@@ -86,8 +86,9 @@ class A159Tests(unittest.TestCase):
             config.update(commit='locked')
             manifest.update(images={}, checkpoint={}, motion_kernel={})
 
-        def qualify_software(config, _manifest):
+        def qualify_software(config, manifest):
             config['software'] = dict(packages={'torch': 'fixture'})
+            manifest['software_sources'] = dict(lpips_weights=dict(alexnet_backbone={'sha256': 'fixture'}))
 
         output = io.StringIO()
         with patch.dict(os.environ, {'A159_DATA': '/tmp/a159-data', 'A159_GPU': '2',
@@ -99,6 +100,56 @@ class A159Tests(unittest.TestCase):
                 redirect_stdout(output):
             a159.main()
         self.assertIn('"status": "passed"', output.getvalue())
+        self.assertIn('"alexnet_backbone"', output.getvalue())
+
+    def test_nine_gib_resource_check_records_shortages_and_stops_before_model_load(self):
+        import torch
+        from modules import diffusion_model
+
+        admission = rt.panel.admission
+        gib = admission.GIB
+        with tempfile.TemporaryDirectory() as temporary, \
+                patch.dict(a159.os.environ, {'CUDA_VISIBLE_DEVICES': '2'}), \
+                patch.object(a159, 'qualify', return_value={}), patch.object(a159, 'qualify_software'), \
+                patch.object(torch.cuda, 'is_available', return_value=True), \
+                patch.object(torch.cuda, 'device_count', return_value=1), \
+                patch.object(admission.shutil, 'disk_usage', return_value=SimpleNamespace(free=2 * gib)), \
+                patch.object(diffusion_model, 'ImageNetDiffusionModel') as load_model:
+            for free_gib in (5, 8):
+                with self.subTest(free_gib=free_gib):
+                    root = Path(temporary) / f'gpu-free-{free_gib}'
+                    output = io.StringIO()
+                    with patch('sys.argv', ['a159', '--root', str(root), '--gpu', '2']), \
+                            patch.object(torch.cuda, 'mem_get_info', return_value=(free_gib * gib, 16 * gib)), \
+                            redirect_stdout(output):
+                        with self.assertRaisesRegex(admission.ResourceShortage, 'required 9 GiB'):
+                            a159.main()
+                    self.assertIn(f'A159 RESOURCES: GPU free={free_gib}.00 GiB (need 9)', output.getvalue())
+                    config = files.read(root / 'resolved_config.json')
+                    self.assertEqual(config['resources']['required_gpu_free_bytes'], 9 * gib)
+                    self.assertFalse(config['resources']['passed'])
+                    status = files.read(root / 'status.json')
+                    self.assertEqual((status['stage'], status['status'], status['branch']),
+                                     ('preflight_resources', 'failed', 'stop'))
+                    self.assertIn('required 9 GiB', (root / 'SUMMARY.txt').read_text())
+                    self.assertEqual(status['actual_cost']['forwards'], 0)
+            load_model.assert_not_called()
+
+    def test_resource_boundary_and_legacy_default(self):
+        admission = rt.panel.admission
+        fake_cuda = SimpleNamespace(is_available=lambda: True, device_count=lambda: 1,
+                                    mem_get_info=lambda: (9 * admission.GIB, 16 * admission.GIB))
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as root, redirect_stdout(output), \
+                patch.object(admission.shutil, 'disk_usage', return_value=SimpleNamespace(free=admission.GIB)):
+            torch = SimpleNamespace(cuda=fake_cuda)
+            a159_limits = admission.check(torch, root, minimum_gpu_free=9 * admission.GIB, experiment='A159')
+            legacy_limits = admission.check(torch, root)
+        self.assertTrue(a159_limits['passed'])
+        self.assertEqual(a159_limits['required_gpu_free_bytes'], 9 * admission.GIB)
+        self.assertEqual(legacy_limits['required_gpu_free_bytes'], 6 * admission.GIB)
+        self.assertIn('A159 RESOURCES: GPU free=9.00 GiB (need 9)', output.getvalue())
+        self.assertIn('A126 RESOURCES: GPU free=9.00 GiB (need 6)', output.getvalue())
 
     def test_qualification_maps_real_imagenet_manifest_to_a156_execution_grid(self):
         import numpy as np
@@ -218,6 +269,12 @@ class A159Tests(unittest.TestCase):
                 self.assertEqual(state['actual_model_cost'], a159.CASE_COST)
                 self.assertEqual(state['observation_tensor'], evidence['observation_tensor'])
                 self.assertEqual(set(state['arms']), set(rt.ARMS))
+                physical = ('H', 'Ht', 'dwt_analysis', 'dwt_synthesis')
+                prefix_counts = state['phases']['prefix']['counts']
+                self.assertEqual(tuple(prefix_counts[key] for key in physical), (279, 270, 270, 270))
+                k1_counts = {'ZERO_PROXY_GRADIENT': (4, 2, 3, 2),
+                             'ZERO_PROXY_CURVATURE': (5, 2, 3, 3),
+                             'CLOSED_DIAGONAL_ACCEPTED': (6, 2, 3, 4)}
                 for arm in rt.ARMS:
                     detail = files.read(folder / f'{arm}_trace.json')
                     self.assertEqual(detail['entry']['noise'], state['prefix']['initial'])
@@ -226,6 +283,12 @@ class A159Tests(unittest.TestCase):
                     self.assertEqual([row['t'] for row in detail['trace']], grid)
                     self.assertEqual(state['suffix_audits'][arm]['status'], 'passed')
                     self.assertEqual(state['suffix_audits'][arm]['steps_checked'], 30)
+                    for step in detail['trace']:
+                        expected = (3, 1, 1, 1) if arm.endswith('SCALAR') else k1_counts[step['status']]
+                        self.assertEqual(tuple(step['counts'][key] for key in physical), expected)
+                    phase_counts = state['phases'][arm]['counts']
+                    self.assertEqual(tuple(phase_counts[key] - sum(step['counts'][key] for step in detail['trace'])
+                                           for key in physical), (1, 0, 0, 0))
                 run.rows.append(a159.pair_row(case, state))
 
             detail = files.read(folder / 'one_K1_trace.json')
@@ -278,7 +341,8 @@ class A159Tests(unittest.TestCase):
             run.status.update(status='complete', stage='complete', branch='same_batch_four_arms')
             run.finish()
             report = files.read(root / 'summary.json')
-            self.assertEqual(report['interpretation'], dict(outcome='positive_support', three_metrics_same_direction=True))
+            self.assertEqual(report['interpretation'],
+                             dict(outcome='positive_support', psnr_support_with_nonworsening_ssim_lpips=True))
             for task in a159.TASKS:
                 stats = report['groups'][task]
                 self.assertEqual(set(stats['effects']), set(a159.EFFECTS))
@@ -289,9 +353,26 @@ class A159Tests(unittest.TestCase):
             self.assertEqual(len((root / 'paired_per_image.csv').read_text().splitlines()), 21)
             summary = (root / 'SUMMARY.txt').read_text()
             for key in ('gaussian_deblur', 'motion_deblur', 'K1_one_minus_original', 'interaction',
-                        'wins=10/10', 'worst=00000', 'no-other-PID pairs=6/10', 'NFE=300'):
+                        'wins=10/10', 'worst=00000', 'no-other-PID pairs=6/10', 'NFE=300',
+                        'Mean SSIM and mean LPIPS do not worsen on either task.'):
                 self.assertIn(key, summary)
             run.status.update(status='failed', error='batch budget failed')
             run.finish()
             self.assertEqual(files.read(root / 'summary.json')['interpretation']['outcome'], 'gate_failed')
             self.assertNotIn('positive_support', (root / 'SUMMARY.txt').read_text())
+
+    def test_ssim_and_lpips_ties_are_nonworsening_and_psnr_stays_primary(self):
+        groups = {task: dict(effects=dict(D_one=dict(psnr=dict(mean=.1, strict_wins=6),
+                                                     ssim=dict(mean=0.), lpips=dict(mean=0.)))) for task in a159.TASKS}
+        self.assertEqual(a159.interpretation(groups),
+                         dict(outcome='positive_support', psnr_support_with_nonworsening_ssim_lpips=True))
+        one_task = groups[a159.TASKS[0]]['effects']['D_one']
+        for metric, delta in (('ssim', -1e-8), ('lpips', 1e-8)):
+            with self.subTest(metric=metric):
+                one_task[metric]['mean'] = delta
+                self.assertEqual(a159.interpretation(groups),
+                                 dict(outcome='positive_support', psnr_support_with_nonworsening_ssim_lpips=False))
+                one_task[metric]['mean'] = 0.
+        one_task['psnr']['strict_wins'] = 5
+        self.assertEqual(a159.interpretation(groups),
+                         dict(outcome='uncertain', psnr_support_with_nonworsening_ssim_lpips=False))

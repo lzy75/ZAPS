@@ -139,6 +139,12 @@ def summarize(rows, full_task):
     return stats
 
 
+def interpretation(groups):
+    decision = a156.interpretation(groups)
+    decision['psnr_support_with_nonworsening_ssim_lpips'] = decision.pop('three_metrics_same_direction')
+    return decision
+
+
 class Run(a156.Run):
     experiment = 'A159'
 
@@ -253,12 +259,17 @@ class Run(a156.Run):
         self.status['stage'] = 'preflight_environment'
         self.persist()
         qualify_software(self.config, self.manifest)
+        self.status['stage'] = 'preflight_resources'
+        self.persist()
         files.require(os.environ.get('CUDA_VISIBLE_DEVICES') == str(self.gpu),
                       'Set CUDA_VISIBLE_DEVICES to the single physical GPU selected by --gpu/A159_GPU')
-        resources = self.config['resources'] = rt.panel.admission.check(torch, self.root)
-        resources['required_gpu_free_bytes'] = frozen.protocol.MIN_FREE['imagenet']
-        files.require(resources['gpu_free_bytes'] >= resources['required_gpu_free_bytes'],
-                      'ImageNet needs 9 GiB of free GPU memory')
+        admission = rt.panel.admission
+        try:
+            self.config['resources'] = admission.check(
+                torch, self.root, minimum_gpu_free=frozen.protocol.MIN_FREE['imagenet'], experiment=self.experiment)
+        except admission.ResourceShortage as error:
+            self.config['resources'] = error.report
+            raise
         # Dynamo builds a rule map from live Torch objects before A156 patches derivative APIs.
         trace_rules.get_torch_obj_rule_map()
         with precision('LEGACY_IEEE') as policy:
@@ -290,7 +301,7 @@ class Run(a156.Run):
             }
         decision = dict(outcome='gate_failed')
         if self.status['status'] == 'complete' and all(g['interaction_identifiable'] for g in groups.values()):
-            decision = a156.interpretation(groups)
+            decision = interpretation(groups)
         report = dict(**self.status, groups=groups, interpretation=decision, method_equivalent=a156.METHOD,
                       cohort=COHORT)
         files.write(self.root / 'summary.json', report)
@@ -347,8 +358,8 @@ class Run(a156.Run):
                     summary.append(f'  Time {name}: median={item["median"]:.4f}x, '
                                    f'no-other-PID pairs={item["both_no_other_pid_sampled"]}/{item["pairs"]}, '
                                    f'median on those pairs={item["unshared_median"]}')
-        if decision.get('three_metrics_same_direction'):
-            summary.append('Both tasks pass the PSNR criterion and mean SSIM and LPIPS agree in direction.')
+        if decision.get('psnr_support_with_nonworsening_ssim_lpips'):
+            summary.append('Both tasks pass the PSNR criterion. Mean SSIM and mean LPIPS do not worsen on either task.')
         (self.root / 'SUMMARY.txt').write_text('\n'.join(summary) + '\n')
         self.manifest['run_log'] = str(self.root / 'run.log')
         self.manifest['outputs'] = {name: ev.ref(self.root / name) for name in
@@ -375,7 +386,8 @@ def main():
         qualify_software(config, manifest)
         print(json.dumps(dict(status='passed', experiment='A159', commit=config['commit'],
                               images=manifest['images'], checkpoint=manifest['checkpoint'],
-                              motion_kernel=manifest['motion_kernel'], software=config['software']['packages']),
+                              motion_kernel=manifest['motion_kernel'], software=config['software']['packages'],
+                              lpips_weights=manifest['software_sources']['lpips_weights']),
                          indent=2, allow_nan=False))
         return
     if args.root is None:
