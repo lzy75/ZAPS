@@ -82,11 +82,11 @@ def pair_row(task, image_id, case, history=None):
     return row
 
 
-def group(rows):
+def group(rows, comparisons=COMPARISONS):
     result = dict(images=len(rows), effects={}, arms={}, clock={})
     if not rows:
         return result
-    for effect in COMPARISONS:
+    for effect in comparisons:
         result['effects'][effect] = {}
         for metric in ev.METRICS:
             key = f'{effect}_{metric}'
@@ -132,6 +132,8 @@ def interpretation(groups):
 
 
 class Run:
+    experiment = 'A156'
+
     def __init__(self, root, parent, gpu):
         self.root, self.parent, self.gpu = root, parent, gpu
         self.started = time.perf_counter()
@@ -267,7 +269,8 @@ class Run:
             self.persist()
         return truths, observations
 
-    def run_case(self, stage, cfg, case, truth, y, kernel, model, arms, history=None, replay=None):
+    def run_case(self, stage, cfg, case, truth, y, kernel, model, arms, history=None, replay=None,
+                 *, observation_evidence=None, audit_trace=None):
         import torch
 
         task, image_id = case['task'], case['image_id']
@@ -289,9 +292,17 @@ class Run:
             self.ledger[stage][f'{task}/{image_id}/{name}'] = record
             return rt.counted_phase(model, record, persist, self.gpu)
 
+        def check_observation():
+            if observation_evidence is not None:
+                files.require(rt.tensor_id(y) == observation_evidence['observation_tensor'],
+                              'Shared observation differs from preflight')
+
         synchronize = torch.cuda.synchronize if str(model.device).startswith('cuda') else lambda: None
         try:
             y = y.to(model.device)
+            if observation_evidence is not None:
+                state['observation_evidence'] = observation_evidence
+                check_observation()
             torch.save(dict(y=y.cpu(), mask=None), artifact)
             state['artifacts'][artifact.name] = ev.ref(artifact)['sha256']
             state['observation_tensor'] = rt.tensor_id(y)
@@ -302,6 +313,7 @@ class Run:
                     return rt.runtime.train_prefix(model, op, y, case)
 
                 prefix, prefix_seconds = rt.clock.clocks(synchronize, train)
+                check_observation()
                 rt.panel.count_budget(count, 270, 9, 0, cfg['grid'] * 9)
                 files.require(prefix['nfe_counter'] == 270 and prefix['entry']['tau'].tolist()[::-1] == cfg['grid'] and
                               all(torch.isfinite(prefix['entry'][key]).all().item() for key in ('initial', 'zeta', 'D')) and
@@ -313,7 +325,7 @@ class Run:
                 state.update(prefix=rt.prefix_id(prefix), prefix_losses=prefix['losses'], prefix_seconds=prefix_seconds)
             paired_rng = None
             for arm in arms:
-                print('A156 ARM', stage, task, image_id, arm, flush=True)
+                print(f'{self.experiment} ARM', stage, task, image_id, arm, flush=True)
                 with phase(arm) as count:
                     def sample():
                         op = rt.make_operator(case, model.device, kernel, count)
@@ -323,6 +335,9 @@ class Run:
                     trace_path = folder / f'{arm}_trace.json'
                     files.write(trace_path, detail)
                     state['artifacts'][trace_path.name] = ev.ref(trace_path)['sha256']
+                    check_observation()
+                    if audit_trace is not None:
+                        audit_trace(arm, detail, state)
                     if stage == 'replay':
                         output_path = folder / f'{arm}_output.pt'
                         torch.save(output, output_path)
@@ -330,7 +345,7 @@ class Run:
                     paired_rng = paired_rng or detail['final_rng']
                     files.require(paired_rng == detail['final_rng'], 'A156 arms have different final CPU/CUDA RNG')
                     prefix_count = state['phases']['prefix']['counts']
-                    state['arms'][arm] = dict(source='A156', suffix_seconds=seconds,
+                    state['arms'][arm] = dict(source=self.experiment, suffix_seconds=seconds,
                                               **a154.scored(output, truth, prefix_seconds + seconds,
                                                   'unknown', 'zaps', detail['trace']),
                                               method_equivalent=METHOD, entry_rng=detail['entry']['rng'],
@@ -340,7 +355,7 @@ class Run:
                 state['arms'][arm]['timing_status'] = a154.confirmed.timing_status(
                     state['phases']['prefix']['gpu_samples'] + state['phases'][arm]['gpu_samples'])
                 persist()
-                print('A156 COMPLETE', stage, task, image_id, arm, state['arms'][arm]['quality'], flush=True)
+                print(f'{self.experiment} COMPLETE', stage, task, image_id, arm, state['arms'][arm]['quality'], flush=True)
             if stage == 'formal' and replay and 'entry_rng' in replay:
                 check = dict(entry_equal=state['prefix']['entry_rng'] == replay['entry_rng'],
                              final_equal=paired_rng == replay['final_rng'],
@@ -354,6 +369,8 @@ class Run:
                                                            record=reference['record'], trace=reference['trace'])
             expected = {f'original_{arm}' for arm in ev.ORIGINAL_ARMS} if stage == 'replay' else set(rt.ARMS)
             files.require(set(state['arms']) == expected, 'A156 case arm set differs')
+            if observation_evidence is not None:
+                files.require(rt.prefix_id(prefix) == state['prefix'], 'Shared prefix changed during suffixes')
             observed = ('forwards', 'optimizer_backward_completed')
             actual = {key: sum(p['counts'][key] for p in state['phases'].values()) for key in observed}
             files.require(actual == dict(forwards=270 + 30 * len(arms), optimizer_backward_completed=9 + len(arms)),
