@@ -1,23 +1,23 @@
 {
   "experiment": "A160",
-  "status": "partial",
+  "status": "failed",
   "code": {
     "commit": "56392d1fbc45384917d6e43d66eb5aabd0011d5b",
     "tree": "234fe02d7007809a7f1f2a5828c37e77a74959c3",
     "native_parent": "be7018e24b2d84c067506b91f7159c82f2bda109"
   },
-  "complete_pairs": 28,
+  "complete_pairs": 30,
   "planned_pairs": 120,
   "paired_totals": {
     "BASE": {
-      "F": 8400,
+      "F": 9000,
       "VJP": 0,
-      "optimizer_B": 280
+      "optimizer_B": 300
     },
     "OURS": {
-      "F": 8400,
+      "F": 9000,
       "VJP": 0,
-      "optimizer_B": 280
+      "optimizer_B": 300
     }
   },
   "cells": {
@@ -222,48 +222,48 @@
       "joint_quality_gate": true
     },
     "zaps_inpainting": {
-      "status": "partial",
-      "pairs": 8,
+      "status": "complete",
+      "pairs": 10,
       "required": 10,
-      "quality_verdict": "incomplete",
+      "quality_verdict": "positive",
       "group": {
         "metrics": {
           "psnr": {
-            "BASE": 26.459956050972544,
-            "OURS": 26.86279211826927,
-            "delta": 0.4028360672967253,
-            "wins": 7,
-            "win_rate": 0.875,
+            "BASE": 27.326439271285196,
+            "OURS": 27.7862916802717,
+            "delta": 0.4598524089865023,
+            "wins": 9,
+            "win_rate": 0.9,
             "ties": 0,
             "worst_id": "00022",
             "worst_delta": -0.0009235887638077145
           },
           "ssim": {
-            "BASE": 0.823782317340374,
-            "OURS": 0.84622473269701,
-            "delta": 0.022442415356636047,
-            "wins": 8,
+            "BASE": 0.833311915397644,
+            "OURS": 0.8536880373954773,
+            "delta": 0.02037612199783325,
+            "wins": 10,
             "win_rate": 1.0,
             "ties": 0,
             "worst_id": "00023",
             "worst_delta": 0.009958744049072266
           },
           "lpips": {
-            "BASE": 0.11060686130076647,
-            "OURS": 0.09382286760956049,
-            "delta": -0.01678399369120598,
-            "wins": 7,
-            "win_rate": 0.875,
+            "BASE": 0.10826709382236004,
+            "OURS": 0.09033461958169937,
+            "delta": -0.01793247424066067,
+            "wins": 9,
+            "win_rate": 0.9,
             "ties": 0,
             "worst_id": "00025",
             "worst_delta": 0.00020141899585723877
           }
         },
         "timing": {
-          "pair_ratio_median": 1.0449143252102586,
-          "arm_means_ratio": 1.0429805188769405,
-          "BASE": 27.356748283142224,
-          "OURS": 28.53255551913753,
+          "pair_ratio_median": 1.053574990050371,
+          "arm_means_ratio": 1.0500193902746098,
+          "BASE": 27.198386749997734,
+          "OURS": 28.55883347168565,
           "no_other_pid_pairs": 0,
           "gpu_uuids": [
             "GPU-bd56f298-07c1-0e0d-815e-53f2f40e01b3"
@@ -283,10 +283,10 @@
         },
         "cell_actions": {
           "BASE": {
-            "base_H": 2480,
-            "base_Ht": 2400,
-            "base_DWT_analysis": 2400,
-            "base_DWT_synthesis": 2400,
+            "base_H": 3100,
+            "base_Ht": 3000,
+            "base_DWT_analysis": 3000,
+            "base_DWT_synthesis": 3000,
             "base_physical_Ht_VJP": 0,
             "extra_H": 0,
             "extra_Ht": 0,
@@ -297,28 +297,29 @@
             "K1_H": 0
           },
           "OURS": {
-            "base_H": 2480,
-            "base_Ht": 2400,
-            "base_DWT_analysis": 2400,
-            "base_DWT_synthesis": 2400,
+            "base_H": 3100,
+            "base_Ht": 3000,
+            "base_DWT_analysis": 3000,
+            "base_DWT_synthesis": 3000,
             "base_physical_Ht_VJP": 0,
-            "extra_H": 1192,
-            "extra_Ht": 240,
-            "extra_DWT_analysis": 480,
-            "extra_DWT_synthesis": 232,
+            "extra_H": 1490,
+            "extra_Ht": 300,
+            "extra_DWT_analysis": 600,
+            "extra_DWT_synthesis": 290,
             "extra_physical_Ht_VJP": 0,
-            "selector_H": 480,
-            "K1_H": 712
+            "selector_H": 600,
+            "K1_H": 890
           }
         },
         "cell_actions_delta": {
-          "H": 1192,
-          "Ht": 240,
-          "DWT_analysis": 480,
-          "DWT_synthesis": 232,
+          "H": 1490,
+          "Ht": 300,
+          "DWT_analysis": 600,
+          "DWT_synthesis": 290,
           "physical_Ht_VJP": 0
         }
-      }
+      },
+      "joint_quality_gate": true
     },
     "zaps_super_resolution": {
       "status": "pending",
@@ -375,6 +376,7 @@
       "quality_verdict": "incomplete"
     }
   },
+  "error": "zaps_super_resolution/00020: ValueError('A160 observation, initial state, or RNG differs: /data0/lzy/ZAPS-results/diag_a160_multimodel_multitask_main/cells/zaps_super_resolution/cases/00020/attempts/attempt-_vi0wfz6')",
   "matrix": {
     "all_12_cells": {
       "verdict": "incomplete",
@@ -383,10 +385,10 @@
         "uncertain": [],
         "positive": [
           "zaps_gaussian_deblur",
-          "zaps_motion_deblur"
+          "zaps_motion_deblur",
+          "zaps_inpainting"
         ],
         "incomplete": [
-          "zaps_inpainting",
           "zaps_super_resolution",
           "pigdm_gaussian_deblur",
           "pigdm_motion_deblur",
