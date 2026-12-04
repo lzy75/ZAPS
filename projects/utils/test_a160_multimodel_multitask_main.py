@@ -435,7 +435,8 @@ class A160Tests(unittest.TestCase):
                     else:
                         self.assertNotIn('prefix_sync', row)
 
-            # 2) Simulate CUDA atomicAdd float32 drift in ZAPS SR epochs 1-9 on the second arm.
+            # 2) Simulate CUDA atomicAdd float32 drift in ZAPS SR epochs 1-9 on odd image 00021:
+            #    BASE must still run first and remain unmodified; only OURS consumes BASE's anchor.
             original_snapshot = rt.clock.snapshot
             def make_drifted_snapshot(delta):
                 calls = [0]
@@ -448,32 +449,71 @@ class A160Tests(unittest.TestCase):
                     return original_snapshot(zaps_obj, init_noise)
                 return drifted
 
-            case_sr = make_case('super_resolution', image=str(path), image_sha256=sha)
-            cfg_sr = config('zaps', 'super_resolution', [case_sr])
-            folder_sync = a160.cell_path(root, 'zaps_super_resolution_sync') / 'cases' / case_sr['image_id']
-            with patch.object(rt.clock, 'snapshot', side_effect=make_drifted_snapshot(1e-5)), \
+            path_odd = root / '00021.png'
+            Image.new('RGB', (8, 8)).save(path_odd)
+            sha_odd = rt.files.digest(path_odd)
+            case_sr_odd = make_case('super_resolution', image_id='00021', image=str(path_odd), image_sha256=sha_odd)
+            cfg_sr_odd = config('zaps', 'super_resolution', [case_sr_odd])
+            folder_sync = a160.cell_path(root, 'zaps_super_resolution_sync') / 'cases' / case_sr_odd['image_id']
+            arm_order = []
+            original_reconstruct = rt.reconstruct
+            def tracking_reconstruct(cfg_arg, case_arg, arm_arg, *args, **kwargs):
+                arm_order.append(arm_arg)
+                return original_reconstruct(cfg_arg, case_arg, arm_arg, *args, **kwargs)
+
+            with patch.object(rt, 'reconstruct', side_effect=tracking_reconstruct), \
+                    patch.object(rt.clock, 'snapshot', side_effect=make_drifted_snapshot(1e-5)), \
                     patch.object(rt.a154.bridge, 'output_metrics', side_effect=metrics):
-                row_sync = a160.run_pair(folder_sync, common, cfg_sr, case_sr, None, model, wave, {'uuid': 'CPU'}, None)
+                row_sync = a160.run_pair(folder_sync, common, cfg_sr_odd, case_sr_odd, None, model, wave, {'uuid': 'CPU'}, None)
+            self.assertEqual(arm_order, ['BASE', 'OURS'])
             self.assertEqual(row_sync['arms']['BASE']['pairing'], row_sync['arms']['OURS']['pairing'])
+            self.assertEqual(row_sync['prefix_sync']['source_arm'], 'BASE')
+            self.assertEqual(row_sync['prefix_sync']['target_arm'], 'OURS')
             self.assertTrue(row_sync['prefix_sync']['synced'])
             self.assertGreater(row_sync['prefix_sync']['zeta_max_abs'], 0.)
             self.assertGreater(row_sync['prefix_sync']['D_max_abs'], 0.)
 
+            # Verify BASE output on odd image 00021 matches unmodified direct_native exactly.
+            op_sr = tiny_operator('zaps', case_sr_odd, 'cpu', None)
+            y_sr = rt.observe(op_sr, truth, case_sr_odd)
+            with rt.counted(model) as base_count:
+                direct_out = direct_native(cfg_sr_odd, case_sr_odd, model, op_sr, y_sr, base_count)
+            anchor_check = {}
+            with rt.counted(model) as base_count2:
+                base_out, base_pairing, _ = rt.reconstruct(cfg_sr_odd, case_sr_odd, 'BASE', model, wave, y_sr, None,
+                                                           None, base_count2, prefix_anchor=anchor_check)
+            self.assertTrue(torch.equal(direct_out, base_out))
+            self.assertEqual(base_pairing, row_sync['arms']['BASE']['pairing'])
+
+            # Defensive guard: passing a populated anchor to BASE must hard-fail.
+            with rt.counted(model) as guard_count, \
+                    self.assertRaisesRegex(ValueError, 'native BASE must never consume a prefix sync anchor'):
+                rt.reconstruct(cfg_sr_odd, case_sr_odd, 'BASE', model, wave, y_sr, None, None, guard_count,
+                               prefix_anchor=anchor_check)
+
             # 3) Excessive drift on ZAPS SR still hard-fails.
+            case_sr = make_case('super_resolution', image=str(path), image_sha256=sha)
+            cfg_sr = config('zaps', 'super_resolution', [case_sr])
             folder_bad = a160.cell_path(root, 'zaps_super_resolution_bad') / 'cases' / case_sr['image_id']
             with patch.object(rt.clock, 'snapshot', side_effect=make_drifted_snapshot(0.2)), \
                     patch.object(rt.a154.bridge, 'output_metrics', side_effect=metrics), \
                     self.assertRaisesRegex(ValueError, 'prefix drift too large'):
                 a160.run_pair(folder_bad, common, cfg_sr, case_sr, None, model, wave, {'uuid': 'CPU'}, None)
 
-            # 4) Non-SR ZAPS tasks never sync and still reject any zeta/D mismatch.
-            case_blur = make_case('gaussian_deblur', image=str(path), image_sha256=sha)
-            cfg_blur = config('zaps', 'gaussian_deblur', [case_blur])
-            folder_blur = a160.cell_path(root, 'zaps_gaussian_deblur') / 'cases' / case_blur['image_id']
-            with patch.object(rt.clock, 'snapshot', side_effect=make_drifted_snapshot(1e-5)), \
+            # 4) Non-SR ZAPS tasks keep parity alternation (odd image 00021 runs OURS first) and never sync.
+            case_blur_odd = make_case('gaussian_deblur', image_id='00021', image=str(path_odd), image_sha256=sha_odd)
+            cfg_blur_odd = config('zaps', 'gaussian_deblur', [case_blur_odd])
+            folder_blur = a160.cell_path(root, 'zaps_gaussian_deblur') / 'cases' / case_blur_odd['image_id']
+            blur_order = []
+            def tracking_blur(cfg_arg, case_arg, arm_arg, *args, **kwargs):
+                blur_order.append(arm_arg)
+                return original_reconstruct(cfg_arg, case_arg, arm_arg, *args, **kwargs)
+            with patch.object(rt, 'reconstruct', side_effect=tracking_blur), \
+                    patch.object(rt.clock, 'snapshot', side_effect=make_drifted_snapshot(1e-5)), \
                     patch.object(rt.a154.bridge, 'output_metrics', side_effect=metrics), \
                     self.assertRaisesRegex(ValueError, 'observation, initial state, or RNG differs'):
-                a160.run_pair(folder_blur, common, cfg_blur, case_blur, None, model, wave, {'uuid': 'CPU'}, None)
+                a160.run_pair(folder_blur, common, cfg_blur_odd, case_blur_odd, None, model, wave, {'uuid': 'CPU'}, None)
+            self.assertEqual(blur_order, ['OURS', 'BASE'])
 
     def test_compatible_prior_commit_resume_reuses_completed_zaps_cells_only(self):
         model = TinyModel()
@@ -510,7 +550,10 @@ class A160Tests(unittest.TestCase):
                 a160.execute(root, ('zaps',), 0, common_new, configs, {})
                 gpu_check.assert_not_called()
             self.assertIn('Reused compatible prior-commit (56392d1f) pairs: 1 (zaps_inpainting=1).', out.getvalue())
-            self.assertEqual(a160.files.read(root / 'summary.json')['reused_prior_pairs'], {'zaps_inpainting': 1})
+            self.assertIn('Order note: zaps_super_resolution runs fixed BASE-first', out.getvalue())
+            summary_json = a160.files.read(root / 'summary.json')
+            self.assertEqual(summary_json['reused_prior_pairs'], {'zaps_inpainting': 1})
+            self.assertIn('fixed BASE-first', summary_json['zaps_sr_arm_order'])
 
             # Prior-commit zaps_super_resolution pairs are NOT accepted for reuse, and unknown commits fail.
             case_sr = make_case('super_resolution', image=str(path), image_sha256=sha)

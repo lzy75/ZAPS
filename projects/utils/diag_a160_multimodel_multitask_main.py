@@ -140,7 +140,9 @@ def validate_pair(folder, row, cfg, case, expected):
                   base['observation'] == ours['observation'] == row['observation'],
                   f'A160 observation, initial state, or RNG differs: {folder}')
     if 'prefix_sync' in row:
-        files.require(cfg['host'] == 'zaps' and cfg['task'] == 'super_resolution',
+        sync = row['prefix_sync']
+        files.require(cfg['host'] == 'zaps' and cfg['task'] == 'super_resolution' and
+                      sync.get('source_arm') == 'BASE' and sync.get('target_arm') == 'OURS',
                       f'A160 unexpected prefix sync metadata: {folder}')
     for arm, record in row['arms'].items():
         rt.check_budget(cfg, record['counts'])
@@ -274,7 +276,9 @@ def write_report(root, common, rows, *, error=None, reused=None):
     totals = {arm: {key: sum(row[f'{arm}_{key}'] for row in paired) for key in ('F', 'VJP', 'optimizer_B')}
               for arm in ARMS}
     report = dict(experiment='A160', status=status, code=common['code'], complete_pairs=len(paired),
-                  planned_pairs=total, paired_totals=totals, cells={})
+                  planned_pairs=total, paired_totals=totals,
+                  zaps_sr_arm_order='fixed BASE-first (preserves unmodified native BASE; wall-clock ratio is subject to fixed order)',
+                  cells={})
     lines = [f'A160 {status} | validated pairs {len(paired)}/{total}',
              f'commit={common["code"]["commit"]} parent={common["code"]["native_parent"]}',
              'FFHQ 00020–00029, sigma=0.05 in model coordinates; delta=OURS−BASE.',
@@ -282,7 +286,8 @@ def write_report(root, common, rows, *, error=None, reused=None):
              'Operator counts below are logical calls. Ht includes the native ZAPS SR mapping or PiGDM solve as applicable.',
              'Physical Ht VJPs are included in Ht work and listed separately from denoiser VJP.',
              f'Validated totals BASE {totals["BASE"]}; OURS {totals["OURS"]}.',
-             'Clocks include native reconstruction to CPU output; observation creation and metrics are separate.']
+             'Clocks include native reconstruction to CPU output; observation creation and metrics are separate.',
+             'Order note: zaps_super_resolution runs fixed BASE-first so native BASE is never overwritten (wall-clock ratio reflects fixed order); other 11 cells alternate by image parity.']
     if reused:
         report['reused_prior_pairs'] = reused
         total_reused = sum(reused.values())
@@ -374,7 +379,7 @@ def run_pair(folder, common, cfg, case, kernel, model, wave, device, gpu):
         row['observation'] = dict(y=rt.evidence.tensor_id(y), mask=rt.masked_identity(mask), file_sha256=obs_sha)
         outputs = {}
         prefix_anchor = {} if (host == 'zaps' and cfg['task'] == 'super_resolution') else None
-        order = ARMS if int(case['image_id']) % 2 == 0 else ARMS[::-1]
+        order = ARMS if (prefix_anchor is not None or int(case['image_id']) % 2 == 0) else ARMS[::-1]
         for arm in order:
             result = row['arms'][arm] = dict(status='running')
             files.write(persist, row)

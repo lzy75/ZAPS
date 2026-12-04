@@ -151,12 +151,18 @@ def run_zaps(cfg, case, arm, model, op, y, counts, prefix_anchor=None):
             if counts['forwards'] == 270:
                 entry = clock.snapshot(self, kwargs['init_noise'])
                 if prefix_anchor is not None:
-                    if 'zeta' not in prefix_anchor:
+                    files.require(cfg['task'] == 'super_resolution',
+                                  'A160 ZAPS prefix sync is only permitted for super_resolution')
+                    if arm == 'BASE':
+                        files.require('zeta' not in prefix_anchor and 'D' not in prefix_anchor,
+                                      'A160 native BASE must never consume a prefix sync anchor')
+                        prefix_anchor['source_arm'] = 'BASE'
                         prefix_anchor['zeta'] = entry['zeta'].clone()
                         prefix_anchor['D'] = entry['D'].clone()
                     else:
-                        files.require(cfg['task'] == 'super_resolution',
-                                      'A160 ZAPS prefix sync is only permitted for super_resolution')
+                        files.require(arm == 'OURS' and prefix_anchor.get('source_arm') == 'BASE' and
+                                      'zeta' in prefix_anchor and 'D' in prefix_anchor,
+                                      'A160 ZAPS SR prefix sync requires a BASE anchor before OURS')
                         zeta_diff = (entry['zeta'] - prefix_anchor['zeta']).double()
                         d_diff = (entry['D'] - prefix_anchor['D']).double()
                         zeta_max = float(zeta_diff.abs().max())
@@ -167,7 +173,8 @@ def run_zaps(cfg, case, arm, model, op, y, counts, prefix_anchor=None):
                                       zeta_rms <= 5e-2 and d_rms <= 5e-2,
                                       f'A160 ZAPS SR prefix drift too large: zeta_rms={zeta_rms:g}, D_rms={d_rms:g}')
                         synced = zeta_max > 0 or d_max > 0
-                        prefix_anchor['sync'] = dict(synced=synced, zeta_max_abs=zeta_max, D_max_abs=d_max,
+                        prefix_anchor['sync'] = dict(source_arm='BASE', target_arm='OURS', synced=synced,
+                                                     zeta_max_abs=zeta_max, D_max_abs=d_max,
                                                      zeta_rms_diff=zeta_rms, D_rms_diff=d_rms)
                         if synced:
                             with torch.no_grad():
