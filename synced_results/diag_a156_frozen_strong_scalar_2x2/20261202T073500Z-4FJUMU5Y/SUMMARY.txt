@@ -1,0 +1,39 @@
+A156 complete | same_batch_four_arms | positive_support
+相对 A117 开发集的冻结确认组，曾用于 A152/A154
+commit=0c762c4671a5bc1bad5e29cc1056ba33cd1748ae root=/data0/lzy/ZAPS-results/diag_a156_frozen_strong_scalar_2x2/20261202T073500Z-4FJUMU5Y
+run.log=/data0/lzy/ZAPS-results/diag_a156_frozen_strong_scalar_2x2/20261202T073500Z-4FJUMU5Y/run.log
+method per arm: 300F/10B, 0 input VJP/JVP; wall=1231.7s
+actual={'forward_attempts': 8460, 'forwards': 8460, 'optimizer_backward_attempts': 282, 'optimizer_backward_completed': 282, 'input_vjp_attempts': 0, 'input_jvp_attempts': 0, 'H': 17584, 'Ht': 9722, 'dwt_analysis': 10980, 'dwt_synthesis': 12240, 'k1_accepted': 1260}; lower_bound=False
+preflight: 0F/0B; 2.6s recorded phases
+replay: 660F/22B; 96.5s recorded phases
+formal: 7800F/260B; 1118.3s recorded phases
+gaussian_deblur: frozen=True historical_cases=10/10 environment=False replay=True formal=10/10
+  Historical compatibility: [Errno 2] No such file or directory: '/data0/lzy/ZAPS-results/diag_a154_depth_holdout_sr_audit/environment.json'
+  Replay SCALAR: passed=True drift={'psnr': 0.0, 'ssim': 0.0, 'lpips': 0.0, 'raw_mse': 0.0}
+  Replay K1: passed=True drift={'psnr': 0.0, 'ssim': 0.0, 'lpips': 0.0, 'raw_mse': 0.0}
+  D_original: PSNR +0.491032 dB, wins=10/10, ties=0, worst=00022 (+0.352496 dB); SSIM +0.018747, LPIPS -0.013246
+  D_one: PSNR +0.400994 dB, wins=10/10, ties=0, worst=00026 (+0.186272 dB); SSIM +0.004070, LPIPS -0.001249
+  scalar_one_minus_original: PSNR +1.304623 dB, wins=10/10, ties=0, worst=00025 (+0.883311 dB); SSIM +0.042630, LPIPS -0.007281
+  interaction: PSNR -0.090037 dB, wins=4/10, ties=0, worst=00029 (-0.387351 dB); SSIM -0.014677, LPIPS +0.011997
+  original_SCALAR: mean method time 37.76s; GPU occupancy {'shared': 10}
+  original_K1: mean method time 39.45s; GPU occupancy {'shared': 10}
+  one_SCALAR: mean method time 37.62s; GPU occupancy {'shared': 10}
+  one_K1: mean method time 39.43s; GPU occupancy {'shared': 10}
+  original: median within-target K1/Scalar 1.046x; pairs without sampled co-occupancy 0/10
+  one: median within-target K1/Scalar 1.048x; pairs without sampled co-occupancy 0/10
+motion_deblur: frozen=True historical_cases=10/10 environment=False replay=True formal=10/10
+  Historical compatibility: [Errno 2] No such file or directory: '/data0/lzy/ZAPS-results/diag_a154_depth_holdout_sr_audit/environment.json'
+  Replay SCALAR: passed=True drift={'psnr': 0.0, 'ssim': 0.0, 'lpips': 0.0, 'raw_mse': 0.0}
+  Replay K1: passed=True drift={'psnr': 0.0, 'ssim': 0.0, 'lpips': 0.0, 'raw_mse': 0.0}
+  D_original: PSNR +0.920047 dB, wins=10/10, ties=0, worst=00022 (+0.490982 dB); SSIM +0.036598, LPIPS -0.026810
+  D_one: PSNR +1.211376 dB, wins=10/10, ties=0, worst=00028 (+0.918562 dB); SSIM +0.015361, LPIPS -0.015193
+  scalar_one_minus_original: PSNR +1.974516 dB, wins=10/10, ties=0, worst=00022 (+1.112865 dB); SSIM +0.070346, LPIPS -0.052582
+  interaction: PSNR +0.291329 dB, wins=7/10, ties=0, worst=00029 (-0.394603 dB); SSIM -0.021237, LPIPS +0.011616
+  original_SCALAR: mean method time 35.17s; GPU occupancy {'shared': 10}
+  original_K1: mean method time 36.89s; GPU occupancy {'shared': 10}
+  one_SCALAR: mean method time 35.21s; GPU occupancy {'shared': 10}
+  one_K1: mean method time 36.86s; GPU occupancy {'shared': 10}
+  original: median within-target K1/Scalar 1.050x; pairs without sampled co-occupancy 0/10
+  one: median within-target K1/Scalar 1.048x; pairs without sampled co-occupancy 0/10
+两项任务均达到事前 PSNR 判据，平均 SSIM 与 LPIPS 同向。
+范围：FFHQ 00020–00029，两项去模糊及固定预算；A117 开发提示与 A154 负例另列。

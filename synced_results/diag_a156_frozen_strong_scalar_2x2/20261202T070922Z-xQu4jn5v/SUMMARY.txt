@@ -1,0 +1,17 @@
+A156 failed | stop | gate_failed
+相对 A117 开发集的冻结确认组，曾用于 A152/A154
+commit=dcf1cf059c2b4bb0e3f5b48e761ed37bd163b84e root=/data0/lzy/ZAPS-results/diag_a156_frozen_strong_scalar_2x2/20261202T070922Z-xQu4jn5v
+run.log=/data0/lzy/ZAPS-results/diag_a156_frozen_strong_scalar_2x2/20261202T070922Z-xQu4jn5v/run.log
+method per arm: 300F/10B, 0 input VJP/JVP; wall=0.1s
+actual={'forward_attempts': 0, 'forwards': 0, 'optimizer_backward_attempts': 0, 'optimizer_backward_completed': 0, 'input_vjp_attempts': 0, 'input_jvp_attempts': 0, 'H': 0, 'Ht': 0, 'dwt_analysis': 0, 'dwt_synthesis': 0, 'k1_accepted': 0}; lower_bound=False
+preflight: 0F/0B; 0.0s recorded phases
+replay: 0F/0B; 0.0s recorded phases
+formal: 0F/0B; 0.0s recorded phases
+failure: RuntimeError('A154 base input qualification failed (see gate.json)')
+gaussian_deblur: frozen=False historical_cases=0/10 environment=False replay=False formal=0/10
+  Frozen config: 'diag_a143_temporal_inpainting.py'
+  Historical/input case issues: 10; see gate.json for all 10 cases
+motion_deblur: frozen=False historical_cases=0/10 environment=False replay=False formal=0/10
+  Frozen config: 'diag_a143_temporal_inpainting.py'
+  Historical/input case issues: 10; see gate.json for all 10 cases
+范围：FFHQ 00020–00029，两项去模糊及固定预算；A117 开发提示与 A154 负例另列。

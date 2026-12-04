@@ -1,0 +1,143 @@
+{
+  "experiment": "A160",
+  "schema": 2,
+  "code": {
+    "commit": "56392d1fbc45384917d6e43d66eb5aabd0011d5b",
+    "tree": "234fe02d7007809a7f1f2a5828c37e77a74959c3",
+    "native_parent": "be7018e24b2d84c067506b91f7159c82f2bda109"
+  },
+  "checkpoint": {
+    "path": "/home/lzy/ZAPS/projects/modules/models/ffhq_10m.pt",
+    "sha256": "81d535743156ec6be34d8668e6920da94f0614074d7793a16c8fa9e306237faa"
+  },
+  "model_config": {
+    "image_size": 256,
+    "num_channels": 128,
+    "num_res_blocks": 1,
+    "channel_mult": "",
+    "attention_resolutions": "16",
+    "num_heads": 4,
+    "num_head_channels": 64,
+    "num_heads_upsample": -1,
+    "use_scale_shift_norm": true,
+    "dropout": 0.0,
+    "resblock_updown": true,
+    "use_fp16": false,
+    "use_new_attention_order": false,
+    "learn_sigma": true,
+    "class_cond": false,
+    "use_checkpoint": false
+  },
+  "reference": {
+    "resolved_config": {
+      "path": "/data0/lzy/ZAPS-results/diag_a154_depth_holdout_sr_audit/holdout_zaps_gaussian_deblur/resolved_config.json",
+      "sha256": "65d06fefe2d4af3b56cc7a84989f1f43aa9d564f88336667134007b8e3cdd99c"
+    },
+    "parent_code_record": {
+      "/home/lzy/ZAPS/projects/utils/diag_a154_depth_holdout_sr_audit.py": "6ca35885ac35fb081ee2b591b878e9db0ac74a39ea85ff8d155eea4eb5064d76",
+      "/home/lzy/ZAPS/projects/utils/diag_a153_depth_transfer.py": "3dded029008c9fecea05a865adda2fab4ae370a3447cf28cf4156c0780f97543",
+      "/home/lzy/ZAPS/projects/utils/diag_a150_guarded_temporal_confirmation.py": "bf159faf328de6902161ce0d5622e95b1c028f61fa9b3e0e8df92e164a5b3206",
+      "/home/lzy/ZAPS/projects/experiment_cards/A154_depth_holdout_sr_audit.md": "fa10e9f30e0dc148b2f1ad279df25420c3bf194f36023b5e25cc108f58c7c236"
+    },
+    "compatible_parent_commits": [
+      "137a5daa90769e964bf3883d2ca7d8871bf9d33c"
+    ],
+    "summary": {
+      "path": "/data0/lzy/ZAPS-results/diag_a154_depth_holdout_sr_audit/holdout_zaps_gaussian_deblur/summary.json",
+      "sha256": "8db34c7cc72e0fdc1a183caf9b5f2eb9f9a6de64ba41e2c822c6c6c10fbf36e2"
+    }
+  },
+  "images": {
+    "00020": "04cec0a46fe8e192d2c0b27e08e030d3501953ff17dfa04f702f94cd20b34f62",
+    "00021": "07faf5fefb8589e88f922b41816d88573c02a192356696f6206ab89afcd5a443",
+    "00022": "3355fe4eab895d1cd59121fe7f587a6cb5a074fd125e878807ab301d73a0c634",
+    "00023": "000a6cbc57b074446571c72bb42f92aa7b2df3ec98e9ef507801399e530bfc8b",
+    "00024": "d77efc0e79ba17ba9ae54d221d8477b067e51e72f36d10ba3f06459647ecd560",
+    "00025": "7b9b48cbed9e2d81c6b1b3ca17f74178043c2b0a632a808e6f9697ff925dc5d6",
+    "00026": "bc9f6d00c6c3dd37071b88ad08c70ae6bbb9e3223f5ca52dc48760cc0992ae76",
+    "00027": "9061a22ba3c2ae09518190663d3debf8b4b2a5ce269713eb99fb8236cc37a2c0",
+    "00028": "3f89449ff45fd2ddd68b655456a7d81b574dfc27f25b0e0069e99a8f288cf0d3",
+    "00029": "bfa35cd11366654d7d3ff5c641b692eb345d06a3faeef1cbd2ff83fdbbb946de"
+  },
+  "sigma": 0.05,
+  "size": 256,
+  "software": {
+    "python": "3.11.7",
+    "platform": "Linux-6.8.0-136-generic-x86_64-with-glibc2.35",
+    "packages": {
+      "torch": "2.6.0+cu118",
+      "torchvision": "0.21.0+cu118",
+      "numpy": "1.26.4",
+      "scipy": "1.11.4",
+      "scikit-image": "0.22.0",
+      "lpips": "0.1.4",
+      "PyWavelets": "1.5.0",
+      "Pillow": "10.2.0"
+    },
+    "torch_threads": [
+      32,
+      32
+    ],
+    "numerical_env": {
+      "MKL_THREADING_LAYER": "GNU",
+      "OMP_NUM_THREADS": null,
+      "MKL_NUM_THREADS": null,
+      "CUBLAS_WORKSPACE_CONFIG": null
+    },
+    "torch_build_sha256": "b1e7a18720f463bda1470dfa5ebe5bdd5b2ba4444db1ededc385e8169e31d98b",
+    "guided_diffusion": {
+      "__init__.py": "4e2302605585ef20198c22c7c93d37de39705ddea08d457817d0ceeac2567a22",
+      "dist_util.py": "3898f11f2646ba60c9a1172b936cf74cd8a203eed0c73329ef44fe6142ceb90a",
+      "fp16_util.py": "961a67fbdbec8147899921442c9ebde809df3d1b26ce60d1bee76aa441faae5e",
+      "gaussian_diffusion.py": "18deeb76597ecdb25aec0a4141f703c63b792bed6e13ddf86135b05e47d3d27a",
+      "image_datasets.py": "ea81fd599f373136c600b734ecd487e9072eca13ab1eb337beccf2e240cb2373",
+      "logger.py": "1ce8eb18f401a585bc23a0c10c40cb5842d80fdec3b38f0564a7c8a2bd0bf65f",
+      "losses.py": "d68907bd868784d5fb9b0556337f6f3517d641626ecf57b2c8e7792c62eedca5",
+      "nn.py": "d305e0b0a61b482b3d247103c5c121965e50d960104c8e4f555b0eb1df474f13",
+      "resample.py": "ad032aa743dee0f6cf3c8c249fa802a9c0e11cf170ab34e044b83adedc499add",
+      "respace.py": "90a03dd0709c4dc1f5bd5ec29653019d7a3d69977a4d26caf0571d69d97f761c",
+      "script_util.py": "05c750c50c4fe98f09c5087b13127e5a5b64e8148bb746d7770ea5f5ac7f8438",
+      "train_util.py": "9b58767839b2531710c4cbb38f844af54ea675fe43aa5d27acab7781f69f3f35",
+      "unet.py": "a70068e4d5ecf6f50372c19d66bb3441823b19ce6e02ff9b289a86a1a0d20217"
+    },
+    "metrics_code_sha256": "1bca2cc769a43eaa3c7a07c038c967be2dc89dc2e9089f00b4b48dac9579ca45",
+    "lpips_sha256": {
+      "alexnet_backbone": "7be5be791159472b1fbf3c69796f7cb30dca7ad8466c2df70058c37116cdee02",
+      "lpips_calibration": "df73285e35b22355a2df87cdb6b70b343713b667eddbda73e1977e0c860835c0"
+    },
+    "effective_lpips_weights": {
+      "scaling_layer.shift": "0c812c0538a9def6f6593d0ebca516c1ce482acc90ac454582ca40e458319147",
+      "scaling_layer.scale": "d16fd65c65823d913d6ac629df46cca7126a7fee595cbab2f449a2179a97c5b6",
+      "net.slice1.0.weight": "5deaee7b48654249d7a82b3139b3610cccdb797798f6b74855b96aa7b2f02bba",
+      "net.slice1.0.bias": "ebd49892fe3286e18f88535c892126bf326092c138f340bbe532b4099d00de4b",
+      "net.slice2.3.weight": "ab760600490e7ec7ae632a2d051d449f53b10ea89aab7e92d3a85551615a5c28",
+      "net.slice2.3.bias": "4936fe62183f8d87d246aa59e4294b5ff07ea16c415194e2c0f8afe43e9bcf10",
+      "net.slice3.6.weight": "b75d148eac290ff44744bdbc8a056a77e2c77f574ffc3939ffc1297baee394f7",
+      "net.slice3.6.bias": "fc96ae387f3bc1d1f2ef7768652afe675e75b0ee9548405b94937400809f3a92",
+      "net.slice4.8.weight": "3f0c2fab32262ce66ad419e0b4a84695327ae0cb2986e8aa2eaa48be9bf8f1cf",
+      "net.slice4.8.bias": "8dd1727e71a8467cff1eaa8933eada99669f402aa5e6b4cffd7e05f5e924f2e4",
+      "net.slice5.10.weight": "e62677db27b570d1f1fbba1a8eab5a5473374222732888236eb0cac0e8dcf657",
+      "net.slice5.10.bias": "036884e62766df22d9ab26b01ea51f966a29491db63295120d5fd93f7f26994d",
+      "lin0.model.1.weight": "cc93c18adef51a7dbfeee8594a3536cdb7023e4e1b2bdc29e80195ec6ce48a7a",
+      "lin1.model.1.weight": "bbc0df41a9a8591794536a1cf5e96f5c9352200b432f8d738ad0c4afae6eb7fc",
+      "lin2.model.1.weight": "46c6376731726a466ccf4d0c912cd0112add37b4a170be6d2a6f5088c40a1a16",
+      "lin3.model.1.weight": "9a6b8f8a07223cd93dbab57b7f7cd151469c00252c91157490c9ac7b9a433447",
+      "lin4.model.1.weight": "9ea454c911278bfa83661a98bf8cbd8f221e52488b897290dcf0814375f3c87f",
+      "lins.0.model.1.weight": "cc93c18adef51a7dbfeee8594a3536cdb7023e4e1b2bdc29e80195ec6ce48a7a",
+      "lins.1.model.1.weight": "bbc0df41a9a8591794536a1cf5e96f5c9352200b432f8d738ad0c4afae6eb7fc",
+      "lins.2.model.1.weight": "46c6376731726a466ccf4d0c912cd0112add37b4a170be6d2a6f5088c40a1a16",
+      "lins.3.model.1.weight": "9a6b8f8a07223cd93dbab57b7f7cd151469c00252c91157490c9ac7b9a433447",
+      "lins.4.model.1.weight": "9ea454c911278bfa83661a98bf8cbd8f221e52488b897290dcf0814375f3c87f"
+    }
+  },
+  "precision": "LEGACY_IEEE",
+  "arms": [
+    "BASE",
+    "OURS"
+  ],
+  "method": "original_noise_shrink_native_scalar_A118_physical_K1",
+  "representatives": [
+    "00020",
+    "00024"
+  ]
+}

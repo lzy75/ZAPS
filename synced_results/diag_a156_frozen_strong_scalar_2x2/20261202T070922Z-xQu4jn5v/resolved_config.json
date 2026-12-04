@@ -1,0 +1,38 @@
+{
+  "experiment": "A156",
+  "evidence_class": "experiment_protocol",
+  "cohort": "相对 A117 开发集的冻结确认组，曾用于 A152/A154",
+  "tasks": {},
+  "arms": [
+    "original_SCALAR",
+    "original_K1",
+    "one_SCALAR",
+    "one_K1"
+  ],
+  "method_equivalent": {
+    "forwards": 300,
+    "optimizer_backward_completed": 10,
+    "input_vjp_attempts": 0,
+    "input_jvp_attempts": 0
+  },
+  "replay_limits": {
+    "psnr": 0.002,
+    "ssim": 0.0002,
+    "lpips": 0.0002,
+    "raw_mse": 2e-06
+  },
+  "clocks": {
+    "A156": "CUDA-synchronized prefix plus suffix including trace instrumentation",
+    "A154": "archived A154 method time",
+    "comparisons": "within target and batch"
+  },
+  "precision": "LEGACY_IEEE",
+  "optimizer": {
+    "epochs_shared": 9,
+    "loss": "mean_mse",
+    "clip_grad_norm": 1.0,
+    "zeta_min": 1e-06,
+    "returned_output": "before_final_optimizer_update"
+  },
+  "commit": "dcf1cf059c2b4bb0e3f5b48e761ed37bd163b84e"
+}

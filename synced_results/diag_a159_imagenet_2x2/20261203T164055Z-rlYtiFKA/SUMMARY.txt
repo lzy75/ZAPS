@@ -1,0 +1,41 @@
+A159 complete | same_batch_four_arms | positive_support
+ImageNet 256×256, 00000–00009, previously evaluated in A114
+commit=5b9c8d163deb44e5acfea10516cc54ca4b88622e A156=0c762c4671a5bc1bad5e29cc1056ba33cd1748ae A157=52939152913f0e5f21abc8f5e460958a0c2497b6
+root=/data0/lzy/ZAPS-results/diag_a159_imagenet_2x2/20261203T164055Z-rlYtiFKA run.log=/data0/lzy/ZAPS-results/diag_a159_imagenet_2x2/20261203T164055Z-rlYtiFKA/run.log
+Each arm: method NFE=300 (270 shared + 30 suffix), 10 optimizer backwards, 0 input VJP/JVP.
+Physical batch budget: 7800 model forwards (NFE), 260 optimizer backwards, 0 input VJP/JVP.
+Actual counts={'forward_attempts': 7800, 'forwards': 7800, 'optimizer_backward_attempts': 260, 'optimizer_backward_completed': 260, 'input_vjp_attempts': 0, 'input_jvp_attempts': 0, 'H': 16482, 'Ht': 9002, 'dwt_analysis': 10200, 'dwt_synthesis': 11400, 'k1_accepted': 1200}. Lower bound=False. Elapsed=1912.7s.
+Mean paired quality deltas are candidate minus reference. Strict wins use higher PSNR/SSIM and lower LPIPS. For interaction the same sign convention describes the change in the K1 effect.
+D_original and D_one compare K1 with SCALAR at the indicated target. The one_minus_original rows compare targets within each controller.
+Method time counts the shared prefix once per arm plus its synchronized suffix and sampler instrumentation. It excludes scoring and artifact writes. Batch counts the prefix once per case.
+Clock ratios are medians of within-image quotients. The occupancy-filtered numerator and denominator both require samples with no other PID during prefix and suffix.
+gaussian_deblur σ=0.05: 10/10 paired, adjoint=True, interaction_identifiable=True
+  Actual sampling: 3900F/NFE, 130B, 0 input VJP, 0 input JVP.
+  D_original: PSNR +0.277563 wins=10/10 (100%) ties=0 worst=00005 (+0.027957) | SSIM +0.018535 wins=10/10 (100%) ties=0 worst=00009 (+0.009925) | LPIPS -0.047466 wins=10/10 (100%) ties=0 worst=00002 (-0.013725)
+  D_one: PSNR +0.179326 wins=9/10 (90%) ties=0 worst=00004 (-0.047454) | SSIM -0.000084 wins=5/10 (50%) ties=0 worst=00009 (-0.035426) | LPIPS -0.012634 wins=6/10 (60%) ties=0 worst=00009 (+0.036802)
+  scalar_one_minus_original: PSNR +0.718999 wins=10/10 (100%) ties=0 worst=00005 (+0.067949) | SSIM +0.039153 wins=9/10 (90%) ties=0 worst=00009 (-0.008691) | LPIPS -0.000003 wins=5/10 (50%) ties=0 worst=00009 (+0.051169)
+  interaction: PSNR -0.098237 wins=3/10 (30%) ties=0 worst=00004 (-0.359518) | SSIM -0.018619 wins=1/10 (10%) ties=0 worst=00009 (-0.045351) | LPIPS +0.034832 wins=0/10 (0%) ties=0 worst=00009 (+0.058727)
+  K1_one_minus_original: PSNR +0.620762 wins=10/10 (100%) ties=0 worst=00005 (+0.074148) | SSIM +0.020533 wins=9/10 (90%) ties=0 worst=00009 (-0.054042) | LPIPS +0.034828 wins=3/10 (30%) ties=0 worst=00009 (+0.109896)
+  original_SCALAR: mean 67.061s, K1 accepts mean=0.00, physical MSE mean=0.00281278, occupancy={'shared': 10}
+  original_K1: mean 68.232s, K1 accepts mean=30.00, physical MSE mean=0.00277511, occupancy={'shared': 10}
+  one_SCALAR: mean 67.015s, K1 accepts mean=0.00, physical MSE mean=0.00249187, occupancy={'shared': 10}
+  one_K1: mean 68.135s, K1 accepts mean=30.00, physical MSE mean=0.0024397, occupancy={'shared': 10}
+  Time original_K1/SCALAR: median=1.0163x, no-other-PID pairs=0/10, median on those pairs=None
+  Time one_K1/SCALAR: median=1.0169x, no-other-PID pairs=0/10, median on those pairs=None
+  Time one/original_SCALAR: median=0.9987x, no-other-PID pairs=0/10, median on those pairs=None
+  Time one/original_K1: median=0.9994x, no-other-PID pairs=0/10, median on those pairs=None
+motion_deblur σ=0.05: 10/10 paired, adjoint=True, interaction_identifiable=True
+  Actual sampling: 3900F/NFE, 130B, 0 input VJP, 0 input JVP.
+  D_original: PSNR +0.648854 wins=10/10 (100%) ties=0 worst=00005 (+0.069257) | SSIM +0.034660 wins=10/10 (100%) ties=0 worst=00005 (+0.009371) | LPIPS -0.048488 wins=10/10 (100%) ties=0 worst=00005 (-0.012554)
+  D_one: PSNR +0.749868 wins=10/10 (100%) ties=0 worst=00002 (+0.172239) | SSIM -0.000724 wins=6/10 (60%) ties=0 worst=00009 (-0.081120) | LPIPS -0.030851 wins=6/10 (60%) ties=0 worst=00004 (+0.046008)
+  scalar_one_minus_original: PSNR +1.288261 wins=10/10 (100%) ties=0 worst=00005 (+0.167068) | SSIM +0.057478 wins=10/10 (100%) ties=0 worst=00009 (+0.020479) | LPIPS -0.048258 wins=9/10 (90%) ties=0 worst=00009 (+0.033967)
+  interaction: PSNR +0.101014 wins=8/10 (80%) ties=0 worst=00004 (-1.409469) | SSIM -0.035383 wins=3/10 (30%) ties=0 worst=00009 (-0.167847) | LPIPS +0.017638 wins=4/10 (40%) ties=0 worst=00004 (+0.085454)
+  K1_one_minus_original: PSNR +1.389275 wins=10/10 (100%) ties=0 worst=00005 (+0.370795) | SSIM +0.022094 wins=7/10 (70%) ties=0 worst=00009 (-0.147368) | LPIPS -0.030621 wins=8/10 (80%) ties=0 worst=00009 (+0.109185)
+  original_SCALAR: mean 68.617s, K1 accepts mean=0.00, physical MSE mean=0.00292221, occupancy={'shared': 10}
+  original_K1: mean 69.166s, K1 accepts mean=30.00, physical MSE mean=0.00292414, occupancy={'shared': 10}
+  one_SCALAR: mean 68.498s, K1 accepts mean=0.00, physical MSE mean=0.00259172, occupancy={'shared': 10}
+  one_K1: mean 69.521s, K1 accepts mean=30.00, physical MSE mean=0.00237704, occupancy={'shared': 10}
+  Time original_K1/SCALAR: median=1.0140x, no-other-PID pairs=0/10, median on those pairs=None
+  Time one_K1/SCALAR: median=1.0145x, no-other-PID pairs=0/10, median on those pairs=None
+  Time one/original_SCALAR: median=1.0007x, no-other-PID pairs=0/10, median on those pairs=None
+  Time one/original_K1: median=0.9991x, no-other-PID pairs=0/10, median on those pairs=None

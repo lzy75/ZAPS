@@ -1,0 +1,854 @@
+[
+  {
+    "mode": "holdout",
+    "host": "zaps",
+    "task": "gaussian_deblur",
+    "status": "complete",
+    "completed_cases": 10,
+    "source": "/data0/lzy/ZAPS-results/diag_a154_depth_holdout_sr_audit/holdout_zaps_gaussian_deblur/summary.json",
+    "images": 10,
+    "armed_candidate": "K1",
+    "arms": {
+      "SCALAR": {
+        "quality": {
+          "psnr": 25.93532426503709,
+          "ssim": 0.7781667411327362,
+          "lpips": 0.20912337601184844
+        },
+        "seconds": 16.80708763394505,
+        "physical_updates": 0,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 300,
+        "input_vjp": 0
+      },
+      "K1": {
+        "quality": {
+          "psnr": 26.426356027167508,
+          "ssim": 0.7969142198562622,
+          "lpips": 0.1958772599697113
+        },
+        "seconds": 17.466306131705643,
+        "physical_updates": 30,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 300,
+        "input_vjp": 0
+      },
+      "K4": {
+        "quality": {
+          "psnr": 26.94226982270649,
+          "ssim": 0.8130234718322754,
+          "lpips": 0.18232773318886758
+        },
+        "seconds": 18.844601441547276,
+        "physical_updates": 120,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 300,
+        "input_vjp": 0
+      },
+      "K12": {
+        "quality": {
+          "psnr": 27.38631444888334,
+          "ssim": 0.8256121158599854,
+          "lpips": 0.16414341926574708
+        },
+        "seconds": 21.242317359335722,
+        "physical_updates": 360,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 300,
+        "input_vjp": 0
+      }
+    },
+    "paired": [
+      {
+        "candidate": "K1",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 0.49103176213041877,
+          "ssim": 0.018747478723526,
+          "lpips": -0.013246116042137147
+        },
+        "psnr_wins": 10,
+        "passes": true,
+        "worst_psnr_delta": 0.3524960058119717,
+        "median_paired_time_ratio": 1.039741475858842,
+        "paired_bootstrap_95": {
+          "psnr": [
+            0.4353157693380691,
+            0.5508078905733491
+          ],
+          "ssim": [
+            0.01694819927215576,
+            0.02043052911758423
+          ],
+          "lpips": [
+            -0.016781656444072722,
+            -0.009524831175804138
+          ]
+        }
+      },
+      {
+        "candidate": "K4",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 1.0069455576694026,
+          "ssim": 0.034856730699539186,
+          "lpips": -0.02679564282298088
+        },
+        "psnr_wins": 10,
+        "passes": true,
+        "worst_psnr_delta": 0.797572943429806,
+        "median_paired_time_ratio": 1.121319229603369,
+        "paired_bootstrap_95": {
+          "psnr": [
+            0.9118458109445878,
+            1.097285444319613
+          ],
+          "ssim": [
+            0.030419284105300905,
+            0.03914202451705932
+          ],
+          "lpips": [
+            -0.034377843141555786,
+            -0.019512031227350235
+          ]
+        }
+      },
+      {
+        "candidate": "K12",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 1.45099018384625,
+          "ssim": 0.04744537472724915,
+          "lpips": -0.04497995674610138
+        },
+        "psnr_wins": 10,
+        "passes": true,
+        "worst_psnr_delta": 1.0513774418650428,
+        "median_paired_time_ratio": 1.2605360553040672,
+        "paired_bootstrap_95": {
+          "psnr": [
+            1.296210332239348,
+            1.586507844421876
+          ],
+          "ssim": [
+            0.040571820735931394,
+            0.05422564744949341
+          ],
+          "lpips": [
+            -0.0590053841471672,
+            -0.03326958194375038
+          ]
+        }
+      }
+    ],
+    "cost": {
+      "forward_attempts": 3900,
+      "forwards": 3900,
+      "input_vjp_attempts": 0,
+      "input_jvp_attempts": 0,
+      "optimizer_backward_attempts": 130,
+      "graph_builds": 0,
+      "graph_actions": 0,
+      "refinement_H": 0,
+      "refinement_Ht": 0,
+      "module_dwt_analysis": 7800,
+      "module_dwt_synthesis": 7500,
+      "geometry_setups": 0,
+      "sr_separable_lifts": 0
+    }
+  },
+  {
+    "mode": "holdout",
+    "host": "zaps",
+    "task": "motion_deblur",
+    "status": "complete",
+    "completed_cases": 10,
+    "source": "/data0/lzy/ZAPS-results/diag_a154_depth_holdout_sr_audit/holdout_zaps_motion_deblur/summary.json",
+    "images": 10,
+    "armed_candidate": "K1",
+    "arms": {
+      "SCALAR": {
+        "quality": {
+          "psnr": 22.654441817788623,
+          "ssim": 0.6588046729564667,
+          "lpips": 0.2632316663861275
+        },
+        "seconds": 17.31190937552601,
+        "physical_updates": 0,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 300,
+        "input_vjp": 0
+      },
+      "K1": {
+        "quality": {
+          "psnr": 23.574488577422052,
+          "ssim": 0.6954025745391845,
+          "lpips": 0.2364218309521675
+        },
+        "seconds": 17.958230541273952,
+        "physical_updates": 30,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 300,
+        "input_vjp": 0
+      },
+      "K4": {
+        "quality": {
+          "psnr": 24.792902099524284,
+          "ssim": 0.7419713735580444,
+          "lpips": 0.2071872130036354
+        },
+        "seconds": 19.32705215122551,
+        "physical_updates": 120,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 300,
+        "input_vjp": 0
+      },
+      "K12": {
+        "quality": {
+          "psnr": 26.068558822319204,
+          "ssim": 0.7827949345111846,
+          "lpips": 0.16495651081204415
+        },
+        "seconds": 22.151359977945685,
+        "physical_updates": 360,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 300,
+        "input_vjp": 0
+      }
+    },
+    "paired": [
+      {
+        "candidate": "K1",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 0.9200467596334295,
+          "ssim": 0.0365979015827179,
+          "lpips": -0.026809835433959962
+        },
+        "psnr_wins": 10,
+        "passes": true,
+        "worst_psnr_delta": 0.4909818933460137,
+        "median_paired_time_ratio": 1.0378930390098822,
+        "paired_bootstrap_95": {
+          "psnr": [
+            0.7616014667777307,
+            1.0973832887976098
+          ],
+          "ssim": [
+            0.03242034316062927,
+            0.04077235460281372
+          ],
+          "lpips": [
+            -0.03118790090084076,
+            -0.02298493981361389
+          ]
+        }
+      },
+      {
+        "candidate": "K4",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 2.1384602817356604,
+          "ssim": 0.08316670060157776,
+          "lpips": -0.05604445338249207
+        },
+        "psnr_wins": 10,
+        "passes": true,
+        "worst_psnr_delta": 1.4515081031144703,
+        "median_paired_time_ratio": 1.110779628605055,
+        "paired_bootstrap_95": {
+          "psnr": [
+            1.8953763257151621,
+            2.4098034136167423
+          ],
+          "ssim": [
+            0.07572116255760193,
+            0.09010929465293885
+          ],
+          "lpips": [
+            -0.06518520265817643,
+            -0.04814923405647278
+          ]
+        }
+      },
+      {
+        "candidate": "K12",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 3.414117004530582,
+          "ssim": 0.12399026155471801,
+          "lpips": -0.09827515557408333
+        },
+        "psnr_wins": 10,
+        "passes": true,
+        "worst_psnr_delta": 2.631951159326402,
+        "median_paired_time_ratio": 1.2825012473837778,
+        "paired_bootstrap_95": {
+          "psnr": [
+            3.139498721325608,
+            3.720627707091817
+          ],
+          "ssim": [
+            0.11145893931388855,
+            0.13632161617279054
+          ],
+          "lpips": [
+            -0.11256654262542724,
+            -0.08575138002634049
+          ]
+        }
+      }
+    ],
+    "cost": {
+      "forward_attempts": 3900,
+      "forwards": 3900,
+      "input_vjp_attempts": 0,
+      "input_jvp_attempts": 0,
+      "optimizer_backward_attempts": 130,
+      "graph_builds": 0,
+      "graph_actions": 0,
+      "refinement_H": 0,
+      "refinement_Ht": 0,
+      "module_dwt_analysis": 7800,
+      "module_dwt_synthesis": 7500,
+      "geometry_setups": 0,
+      "sr_separable_lifts": 0
+    }
+  },
+  {
+    "mode": "holdout",
+    "host": "zaps",
+    "task": "inpainting",
+    "status": "complete",
+    "completed_cases": 10,
+    "source": "/data0/lzy/ZAPS-results/diag_a154_depth_holdout_sr_audit/holdout_zaps_inpainting/summary.json",
+    "images": 10,
+    "armed_candidate": "K1",
+    "arms": {
+      "SCALAR": {
+        "quality": {
+          "psnr": 27.784047431744177,
+          "ssim": 0.8536455988883972,
+          "lpips": 0.09034867286682129
+        },
+        "seconds": 14.542021243833005,
+        "physical_updates": 0,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 300,
+        "input_vjp": 0
+      },
+      "K1": {
+        "quality": {
+          "psnr": 27.933392351727043,
+          "ssim": 0.8564001083374023,
+          "lpips": 0.09180743768811225
+        },
+        "seconds": 15.493956846930086,
+        "physical_updates": 29,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 300,
+        "input_vjp": 0
+      }
+    },
+    "paired": [
+      {
+        "candidate": "K1",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 0.14934491998286853,
+          "ssim": 0.002754509449005127,
+          "lpips": 0.00145876482129097
+        },
+        "psnr_wins": 10,
+        "passes": false,
+        "worst_psnr_delta": 0.02951284362129769,
+        "median_paired_time_ratio": 1.0633587344354003,
+        "paired_bootstrap_95": {
+          "psnr": [
+            0.1070342679644675,
+            0.1868353808366276
+          ],
+          "ssim": [
+            0.001678776741027832,
+            0.0036967158317565917
+          ],
+          "lpips": [
+            -0.00046063289046287536,
+            0.003602193295955658
+          ]
+        }
+      }
+    ],
+    "cost": {
+      "forward_attempts": 3300,
+      "forwards": 3300,
+      "input_vjp_attempts": 0,
+      "input_jvp_attempts": 0,
+      "optimizer_backward_attempts": 110,
+      "graph_builds": 50,
+      "graph_actions": 500,
+      "refinement_H": 250,
+      "refinement_Ht": 100,
+      "module_dwt_analysis": 1300,
+      "module_dwt_synthesis": 1480,
+      "geometry_setups": 10,
+      "sr_separable_lifts": 0
+    }
+  },
+  {
+    "mode": "holdout",
+    "host": "dps",
+    "task": "inpainting",
+    "status": "complete",
+    "completed_cases": 10,
+    "source": "/data0/lzy/ZAPS-results/diag_a154_depth_holdout_sr_audit/holdout_dps_inpainting/summary.json",
+    "images": 10,
+    "armed_candidate": "K1",
+    "arms": {
+      "SCALAR": {
+        "quality": {
+          "psnr": 29.813471019583083,
+          "ssim": 0.8860473394393921,
+          "lpips": 0.04555222913622856
+        },
+        "seconds": 88.19358294736594,
+        "physical_updates": 0,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 1000,
+        "input_vjp": 1000
+      },
+      "K1": {
+        "quality": {
+          "psnr": 30.37220125639673,
+          "ssim": 0.8890671372413635,
+          "lpips": 0.03865983821451664
+        },
+        "seconds": 101.13057739827782,
+        "physical_updates": 100,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 1000,
+        "input_vjp": 1000
+      }
+    },
+    "paired": [
+      {
+        "candidate": "K1",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 0.5587302368136434,
+          "ssim": 0.0030197978019714357,
+          "lpips": -0.006892390921711922
+        },
+        "psnr_wins": 10,
+        "passes": true,
+        "worst_psnr_delta": 0.38567315072070585,
+        "median_paired_time_ratio": 1.1403280127735145,
+        "paired_bootstrap_95": {
+          "psnr": [
+            0.4876961459058077,
+            0.6383139984247155
+          ],
+          "ssim": [
+            -0.001431053876876831,
+            0.007733917236328125
+          ],
+          "lpips": [
+            -0.01094057820737362,
+            -0.0035086829215288163
+          ]
+        }
+      }
+    ],
+    "cost": {
+      "forward_attempts": 20000,
+      "forwards": 20000,
+      "input_vjp_attempts": 20000,
+      "input_jvp_attempts": 0,
+      "optimizer_backward_attempts": 0,
+      "graph_builds": 1000,
+      "graph_actions": 9971,
+      "refinement_H": 9000,
+      "refinement_Ht": 5000,
+      "module_dwt_analysis": 18974,
+      "module_dwt_synthesis": 12974,
+      "geometry_setups": 10,
+      "sr_separable_lifts": 0
+    }
+  },
+  {
+    "mode": "holdout",
+    "host": "pigdm",
+    "task": "gaussian_deblur",
+    "status": "complete",
+    "completed_cases": 10,
+    "source": "/data0/lzy/ZAPS-results/diag_a154_depth_holdout_sr_audit/holdout_pigdm_gaussian_deblur/summary.json",
+    "images": 10,
+    "armed_candidate": "K8",
+    "arms": {
+      "SCALAR": {
+        "quality": {
+          "psnr": 27.6870199479911,
+          "ssim": 0.8293517529964447,
+          "lpips": 0.14662048146128653
+        },
+        "seconds": 7.376086508482695,
+        "physical_updates": 0,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 100,
+        "input_vjp": 100
+      },
+      "K8": {
+        "quality": {
+          "psnr": 27.822165656929425,
+          "ssim": 0.8356896936893463,
+          "lpips": 0.14031340256333352
+        },
+        "seconds": 8.11173199173063,
+        "physical_updates": 80,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 100,
+        "input_vjp": 100
+      },
+      "K12": {
+        "quality": {
+          "psnr": 27.844209025544437,
+          "ssim": 0.8363659739494324,
+          "lpips": 0.13893365785479544
+        },
+        "seconds": 8.440284803695977,
+        "physical_updates": 120,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 100,
+        "input_vjp": 100
+      }
+    },
+    "paired": [
+      {
+        "candidate": "K8",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 0.13514570893832706,
+          "ssim": 0.006337940692901611,
+          "lpips": -0.006307078897953034
+        },
+        "psnr_wins": 10,
+        "passes": true,
+        "worst_psnr_delta": 0.06995189067702867,
+        "median_paired_time_ratio": 1.1098952668983384,
+        "paired_bootstrap_95": {
+          "psnr": [
+            0.10586930869746211,
+            0.17165091200366406
+          ],
+          "ssim": [
+            0.005386334657669067,
+            0.007396388053894043
+          ],
+          "lpips": [
+            -0.010165168344974518,
+            -0.003638305515050888
+          ]
+        }
+      },
+      {
+        "candidate": "K12",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 0.15718907755334008,
+          "ssim": 0.007014220952987671,
+          "lpips": -0.007686823606491089
+        },
+        "psnr_wins": 10,
+        "passes": true,
+        "worst_psnr_delta": 0.08285768329448118,
+        "median_paired_time_ratio": 1.161813458085565,
+        "paired_bootstrap_95": {
+          "psnr": [
+            0.12223961799128809,
+            0.20456378208063059
+          ],
+          "ssim": [
+            0.0059391498565673825,
+            0.008186763525009156
+          ],
+          "lpips": [
+            -0.012329238653182983,
+            -0.0044194281101226805
+          ]
+        }
+      }
+    ],
+    "cost": {
+      "forward_attempts": 3000,
+      "forwards": 3000,
+      "input_vjp_attempts": 3000,
+      "input_jvp_attempts": 0,
+      "optimizer_backward_attempts": 0,
+      "graph_builds": 0,
+      "graph_actions": 0,
+      "refinement_H": 4400,
+      "refinement_Ht": 2400,
+      "module_dwt_analysis": 2800,
+      "module_dwt_synthesis": 2000,
+      "geometry_setups": 0,
+      "sr_separable_lifts": 0
+    }
+  },
+  {
+    "mode": "holdout",
+    "host": "pigdm",
+    "task": "motion_deblur",
+    "status": "complete",
+    "completed_cases": 10,
+    "source": "/data0/lzy/ZAPS-results/diag_a154_depth_holdout_sr_audit/holdout_pigdm_motion_deblur/summary.json",
+    "images": 10,
+    "armed_candidate": "K2",
+    "arms": {
+      "SCALAR": {
+        "quality": {
+          "psnr": 28.04829338477204,
+          "ssim": 0.8272750616073609,
+          "lpips": 0.15465598404407502
+        },
+        "seconds": 7.678814641945064,
+        "physical_updates": 0,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 100,
+        "input_vjp": 100
+      },
+      "K2": {
+        "quality": {
+          "psnr": 28.159348992584334,
+          "ssim": 0.8314241349697113,
+          "lpips": 0.1481881745159626
+        },
+        "seconds": 8.035649742372334,
+        "physical_updates": 20,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 100,
+        "input_vjp": 100
+      },
+      "K12": {
+        "quality": {
+          "psnr": 28.351433716471522,
+          "ssim": 0.8368881642818451,
+          "lpips": 0.13168745934963227
+        },
+        "seconds": 9.097996907494963,
+        "physical_updates": 120,
+        "timing_status": {
+          "no_other_pid_sampled": 10
+        },
+        "nfe": 100,
+        "input_vjp": 100
+      }
+    },
+    "paired": [
+      {
+        "candidate": "K2",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 0.11105560781229222,
+          "ssim": 0.0041490733623504635,
+          "lpips": -0.006467809528112411
+        },
+        "psnr_wins": 10,
+        "passes": true,
+        "worst_psnr_delta": 0.07592735991686794,
+        "median_paired_time_ratio": 1.06545769369188,
+        "paired_bootstrap_95": {
+          "psnr": [
+            0.096532115430389,
+            0.13125033438587969
+          ],
+          "ssim": [
+            0.003651881217956543,
+            0.004719161987304687
+          ],
+          "lpips": [
+            -0.010145081579685212,
+            -0.004058917611837387
+          ]
+        }
+      },
+      {
+        "candidate": "K12",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 0.3031403316994787,
+          "ssim": 0.009613102674484253,
+          "lpips": -0.02296852469444275
+        },
+        "psnr_wins": 10,
+        "passes": true,
+        "worst_psnr_delta": 0.2332857266221282,
+        "median_paired_time_ratio": 1.1755177348087442,
+        "paired_bootstrap_95": {
+          "psnr": [
+            0.2727335213218556,
+            0.3433890994742825
+          ],
+          "ssim": [
+            0.008174073696136475,
+            0.011045420169830322
+          ],
+          "lpips": [
+            -0.03455016911029816,
+            -0.015306182950735093
+          ]
+        }
+      }
+    ],
+    "cost": {
+      "forward_attempts": 3000,
+      "forwards": 3000,
+      "input_vjp_attempts": 3000,
+      "input_jvp_attempts": 0,
+      "optimizer_backward_attempts": 0,
+      "graph_builds": 0,
+      "graph_actions": 0,
+      "refinement_H": 3200,
+      "refinement_Ht": 1800,
+      "module_dwt_analysis": 2200,
+      "module_dwt_synthesis": 1400,
+      "geometry_setups": 0,
+      "sr_separable_lifts": 0
+    }
+  },
+  {
+    "mode": "sr_audit",
+    "host": "pigdm",
+    "task": "super_resolution",
+    "status": "complete",
+    "completed_cases": 3,
+    "source": "/data0/lzy/ZAPS-results/diag_a154_depth_holdout_sr_audit/sr_audit_pigdm_super_resolution_r1/summary.json",
+    "images": 3,
+    "positions": 30,
+    "mean_relative_response": {
+      "before": 0.05335153706805535,
+      "null_projected": 8.061127452373635e-09,
+      "support_restored": 8.061127452373635e-09
+    },
+    "response_reappears": 0,
+    "mean_beta": 0.09607367052542416,
+    "diagnostic_H": 90,
+    "cost": {
+      "forward_attempts": 300,
+      "forwards": 300,
+      "input_vjp_attempts": 300,
+      "input_jvp_attempts": 0,
+      "optimizer_backward_attempts": 0,
+      "graph_builds": 30,
+      "graph_actions": 270,
+      "refinement_H": 420,
+      "refinement_Ht": 150,
+      "module_dwt_analysis": 540,
+      "module_dwt_synthesis": 357,
+      "geometry_setups": 3,
+      "sr_separable_lifts": 0
+    }
+  },
+  {
+    "mode": "sr_audit",
+    "host": "dps",
+    "task": "super_resolution",
+    "status": "complete",
+    "completed_cases": 3,
+    "source": "/data0/lzy/ZAPS-results/diag_a154_depth_holdout_sr_audit/sr_audit_dps_super_resolution/summary.json",
+    "images": 3,
+    "mean_temporal_minus_scalar": {
+      "99": {
+        "psnr": 0.0,
+        "ssim": 0.0,
+        "lpips": 0.0
+      },
+      "74": {
+        "psnr": 0.10456686570980267,
+        "ssim": 0.002864201863606771,
+        "lpips": -0.00016930699348449707
+      },
+      "49": {
+        "psnr": 0.23741270446230445,
+        "ssim": 0.005661507447560628,
+        "lpips": -0.0007447426517804464
+      },
+      "24": {
+        "psnr": 0.36959148894746247,
+        "ssim": 0.009164551893870035,
+        "lpips": -7.926672697067261e-05
+      },
+      "0": {
+        "psnr": 0.4742352737556388,
+        "ssim": 0.012763798236846924,
+        "lpips": -0.0012005393703778584
+      },
+      "output": {
+        "psnr": 0.47538721010468993,
+        "ssim": 0.012823283672332764,
+        "lpips": -0.0011330197254816692
+      }
+    },
+    "interpretation": "matched absolute timestep; stage association",
+    "cost": {
+      "forward_attempts": 6000,
+      "forwards": 6000,
+      "input_vjp_attempts": 6000,
+      "input_jvp_attempts": 0,
+      "optimizer_backward_attempts": 0,
+      "graph_builds": 300,
+      "graph_actions": 2645,
+      "refinement_H": 5862,
+      "refinement_Ht": 2480,
+      "module_dwt_analysis": 6926,
+      "module_dwt_synthesis": 5120,
+      "geometry_setups": 3,
+      "sr_separable_lifts": 1508
+    }
+  }
+]

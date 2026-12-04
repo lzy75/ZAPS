@@ -1,0 +1,338 @@
+[
+  {
+    "task": "gaussian_deblur",
+    "status": "complete",
+    "completed_cases": 10,
+    "images": 10,
+    "arms": {
+      "SCALAR": {
+        "quality": {
+          "psnr": 26.74492208458287,
+          "ssim": 0.8033319294452668,
+          "lpips": 0.11570231728255749
+        },
+        "seconds_mean": 97.4818955199793,
+        "seconds_median": 97.08055583201349,
+        "nfe": 1000,
+        "input_vjp": 1000,
+        "mean_physical_updates": 0,
+        "mean_refinement_H": 0,
+        "mean_refinement_Ht": 0,
+        "gpu_sessions": {
+          "no_other_pid_sampled": 10
+        }
+      },
+      "K4": {
+        "quality": {
+          "psnr": 26.97385173120878,
+          "ssim": 0.8097905397415162,
+          "lpips": 0.1096759308129549
+        },
+        "seconds_mean": 103.57544452436268,
+        "seconds_median": 103.63937405496836,
+        "nfe": 1000,
+        "input_vjp": 1000,
+        "mean_physical_updates": 400,
+        "mean_refinement_H": 1000,
+        "mean_refinement_Ht": 600,
+        "gpu_sessions": {
+          "no_other_pid_sampled": 10
+        }
+      },
+      "K8": {
+        "quality": {
+          "psnr": 27.043635042705894,
+          "ssim": 0.8090821385383606,
+          "lpips": 0.11082832776010036
+        },
+        "seconds_mean": 108.26446358133107,
+        "seconds_median": 108.02694748528302,
+        "nfe": 1000,
+        "input_vjp": 1000,
+        "mean_physical_updates": 800,
+        "mean_refinement_H": 1800,
+        "mean_refinement_Ht": 1000,
+        "gpu_sessions": {
+          "no_other_pid_sampled": 10
+        }
+      },
+      "K12": {
+        "quality": {
+          "psnr": 27.05289783542178,
+          "ssim": 0.8054512143135071,
+          "lpips": 0.11507236883044243
+        },
+        "seconds_mean": 110.97835567574948,
+        "seconds_median": 111.22416025493294,
+        "nfe": 1000,
+        "input_vjp": 1000,
+        "mean_physical_updates": 1200,
+        "mean_refinement_H": 2600,
+        "mean_refinement_Ht": 1400,
+        "gpu_sessions": {
+          "no_other_pid_sampled": 10
+        }
+      }
+    },
+    "paired": [
+      {
+        "candidate": "K4",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 0.228929646625906,
+          "ssim": 0.00645861029624939,
+          "lpips": -0.006026386469602585
+        },
+        "psnr_wins": 10,
+        "passes": true,
+        "time_ratio_median": 1.0648578052690858,
+        "no_other_pid_pairs": 10,
+        "no_other_pid_time_ratio_median": 1.0648578052690858
+      },
+      {
+        "candidate": "K8",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 0.298712958123021,
+          "ssim": 0.005750209093093872,
+          "lpips": -0.004873989522457123
+        },
+        "psnr_wins": 10,
+        "passes": true,
+        "time_ratio_median": 1.1108963563007426,
+        "no_other_pid_pairs": 10,
+        "no_other_pid_time_ratio_median": 1.1108963563007426
+      },
+      {
+        "candidate": "K12",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 0.3079757508389097,
+          "ssim": 0.0021192848682403563,
+          "lpips": -0.0006299484521150589
+        },
+        "psnr_wins": 9,
+        "passes": true,
+        "time_ratio_median": 1.1334591476947453,
+        "no_other_pid_pairs": 10,
+        "no_other_pid_time_ratio_median": 1.1334591476947453
+      },
+      {
+        "candidate": "K4",
+        "reference": "K12",
+        "images": 10,
+        "delta": {
+          "psnr": -0.07904610421300369,
+          "ssim": 0.004339325428009033,
+          "lpips": -0.005396438017487526
+        },
+        "psnr_wins": 2,
+        "passes": false,
+        "time_ratio_median": 0.9392028165253492,
+        "no_other_pid_pairs": 10,
+        "no_other_pid_time_ratio_median": 0.9392028165253492
+      },
+      {
+        "candidate": "K8",
+        "reference": "K12",
+        "images": 10,
+        "delta": {
+          "psnr": -0.009262792715888679,
+          "ssim": 0.003630924224853516,
+          "lpips": -0.004244041070342064
+        },
+        "psnr_wins": 3,
+        "passes": false,
+        "time_ratio_median": 0.9742746557716986,
+        "no_other_pid_pairs": 10,
+        "no_other_pid_time_ratio_median": 0.9742746557716986
+      }
+    ],
+    "actual_cost": {
+      "forward_attempts": 40000,
+      "forwards": 40000,
+      "input_vjp_attempts": 40000,
+      "input_jvp_attempts": 0,
+      "optimizer_backward_attempts": 0,
+      "graph_builds": 0,
+      "graph_actions": 0,
+      "refinement_H": 54000,
+      "refinement_Ht": 30000,
+      "module_dwt_analysis": 36000,
+      "module_dwt_synthesis": 24000,
+      "geometry_setups": 0,
+      "sr_separable_lifts": 0
+    }
+  },
+  {
+    "task": "motion_deblur",
+    "status": "complete",
+    "completed_cases": 10,
+    "images": 10,
+    "arms": {
+      "SCALAR": {
+        "quality": {
+          "psnr": 26.171294975914297,
+          "ssim": 0.7812936067581177,
+          "lpips": 0.13056426495313644
+        },
+        "seconds_mean": 111.13653494883329,
+        "seconds_median": 111.14214679505676,
+        "nfe": 1000,
+        "input_vjp": 1000,
+        "mean_physical_updates": 0,
+        "mean_refinement_H": 0,
+        "mean_refinement_Ht": 0,
+        "gpu_sessions": {
+          "no_other_pid_sampled": 10
+        }
+      },
+      "K4": {
+        "quality": {
+          "psnr": 26.446803328003583,
+          "ssim": 0.7835169970989228,
+          "lpips": 0.12010971382260323
+        },
+        "seconds_mean": 117.87507174927741,
+        "seconds_median": 116.9166899388656,
+        "nfe": 1000,
+        "input_vjp": 1000,
+        "mean_physical_updates": 400,
+        "mean_refinement_H": 1000,
+        "mean_refinement_Ht": 600,
+        "gpu_sessions": {
+          "no_other_pid_sampled": 10
+        }
+      },
+      "K8": {
+        "quality": {
+          "psnr": 26.592130507869193,
+          "ssim": 0.7836995780467987,
+          "lpips": 0.12189582884311675
+        },
+        "seconds_mean": 120.64411371722818,
+        "seconds_median": 121.05752260703593,
+        "nfe": 1000,
+        "input_vjp": 1000,
+        "mean_physical_updates": 800,
+        "mean_refinement_H": 1800,
+        "mean_refinement_Ht": 1000,
+        "gpu_sessions": {
+          "no_other_pid_sampled": 10
+        }
+      },
+      "K12": {
+        "quality": {
+          "psnr": 26.655880160975872,
+          "ssim": 0.7812881410121918,
+          "lpips": 0.12517409026622772
+        },
+        "seconds_mean": 124.82993314452469,
+        "seconds_median": 125.61671660188586,
+        "nfe": 1000,
+        "input_vjp": 1000,
+        "mean_physical_updates": 1200,
+        "mean_refinement_H": 2600,
+        "mean_refinement_Ht": 1400,
+        "gpu_sessions": {
+          "no_other_pid_sampled": 10
+        }
+      }
+    },
+    "paired": [
+      {
+        "candidate": "K4",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 0.27550835208928637,
+          "ssim": 0.002223390340805054,
+          "lpips": -0.010454551130533219
+        },
+        "psnr_wins": 9,
+        "passes": true,
+        "time_ratio_median": 1.0599132222288201,
+        "no_other_pid_pairs": 10,
+        "no_other_pid_time_ratio_median": 1.0599132222288201
+      },
+      {
+        "candidate": "K8",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 0.4208355319548957,
+          "ssim": 0.0024059712886810303,
+          "lpips": -0.008668436110019684
+        },
+        "psnr_wins": 9,
+        "passes": true,
+        "time_ratio_median": 1.0862742659164484,
+        "no_other_pid_pairs": 10,
+        "no_other_pid_time_ratio_median": 1.0862742659164484
+      },
+      {
+        "candidate": "K12",
+        "reference": "SCALAR",
+        "images": 10,
+        "delta": {
+          "psnr": 0.48458518506157483,
+          "ssim": -5.4657459259033205e-06,
+          "lpips": -0.005390174686908722
+        },
+        "psnr_wins": 9,
+        "passes": false,
+        "time_ratio_median": 1.111123173147225,
+        "no_other_pid_pairs": 10,
+        "no_other_pid_time_ratio_median": 1.111123173147225
+      },
+      {
+        "candidate": "K4",
+        "reference": "K12",
+        "images": 10,
+        "delta": {
+          "psnr": -0.20907683297228843,
+          "ssim": 0.002228856086730957,
+          "lpips": -0.005064376443624496
+        },
+        "psnr_wins": 0,
+        "passes": false,
+        "time_ratio_median": 0.9513539020103595,
+        "no_other_pid_pairs": 10,
+        "no_other_pid_time_ratio_median": 0.9513539020103595
+      },
+      {
+        "candidate": "K8",
+        "reference": "K12",
+        "images": 10,
+        "delta": {
+          "psnr": -0.0637496531066791,
+          "ssim": 0.0024114370346069334,
+          "lpips": -0.003278261423110962
+        },
+        "psnr_wins": 1,
+        "passes": false,
+        "time_ratio_median": 0.9684003213759831,
+        "no_other_pid_pairs": 10,
+        "no_other_pid_time_ratio_median": 0.9684003213759831
+      }
+    ],
+    "actual_cost": {
+      "forward_attempts": 40000,
+      "forwards": 40000,
+      "input_vjp_attempts": 40000,
+      "input_jvp_attempts": 0,
+      "optimizer_backward_attempts": 0,
+      "graph_builds": 0,
+      "graph_actions": 0,
+      "refinement_H": 54000,
+      "refinement_Ht": 30000,
+      "module_dwt_analysis": 36000,
+      "module_dwt_synthesis": 24000,
+      "geometry_setups": 0,
+      "sr_separable_lifts": 0
+    }
+  }
+]

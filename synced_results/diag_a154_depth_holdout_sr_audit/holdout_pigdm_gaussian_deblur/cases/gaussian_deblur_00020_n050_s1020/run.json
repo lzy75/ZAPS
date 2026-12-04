@@ -1,0 +1,77 @@
+{
+  "case": {
+    "image_id": "00020",
+    "image": "/home/lzy/FFHQ/00000/00000/00020.png",
+    "image_sha256": "04cec0a46fe8e192d2c0b27e08e030d3501953ff17dfa04f702f94cd20b34f62",
+    "task": "gaussian_deblur",
+    "key": "gaussian_deblur_00020_n050_s1020",
+    "sigma": 0.05,
+    "seed": 1020,
+    "measurement_seed": 2020,
+    "kernel_seed": 3020,
+    "mask_seed": 2001020
+  },
+  "arms": {
+    "SCALAR": {
+      "quality": {
+        "psnr": 28.313821711917253,
+        "ssim": 0.8311629891395569,
+        "lpips": 0.10439647734165192
+      },
+      "raw_mse": 0.0058243155328227105,
+      "full_seconds": 7.97651637904346,
+      "timing_status": "no_other_pid_sampled",
+      "method_nfe": 100,
+      "input_vjp": 100,
+      "physical_updates": 0
+    },
+    "K8": {
+      "quality": {
+        "psnr": 28.422138941211532,
+        "ssim": 0.8361244201660156,
+        "lpips": 0.09974264353513718
+      },
+      "raw_mse": 0.005681164208321865,
+      "full_seconds": 8.133526612073183,
+      "timing_status": "no_other_pid_sampled",
+      "method_nfe": 100,
+      "input_vjp": 100,
+      "physical_updates": 80
+    },
+    "K12": {
+      "quality": {
+        "psnr": 28.43198175030032,
+        "ssim": 0.8362690806388855,
+        "lpips": 0.09872397035360336
+      },
+      "raw_mse": 0.005667841865267406,
+      "full_seconds": 8.645065570250154,
+      "timing_status": "no_other_pid_sampled",
+      "method_nfe": 100,
+      "input_vjp": 100,
+      "physical_updates": 120
+    }
+  },
+  "cost": {
+    "forward_attempts": 300,
+    "forwards": 300,
+    "input_vjp_attempts": 300,
+    "input_jvp_attempts": 0,
+    "optimizer_backward_attempts": 0,
+    "graph_builds": 0,
+    "graph_actions": 0,
+    "refinement_H": 440,
+    "refinement_Ht": 240,
+    "module_dwt_analysis": 280,
+    "module_dwt_synthesis": 200,
+    "geometry_setups": 0,
+    "sr_separable_lifts": 0
+  },
+  "artifacts": {
+    "observation.pt": "aa7b3211e99ffaa8d89d3451a5c796eee920d5b12d36c432b0f43c96558907bf",
+    "SCALAR_trace.json": "52def50a9a51e8a21add8f01b86fbfcbb80c2249b0a7c8d4e538cf3d3be678d1",
+    "K8_trace.json": "b7106985851056c50aa86496385b6493f46eedebb7896da82c265f4cb8a2479b",
+    "K12_trace.json": "722c19577da3718cee3b681ce3b3b2315f2c94541c30045815c1c0ec339e7b5b"
+  },
+  "status": "complete"
+}

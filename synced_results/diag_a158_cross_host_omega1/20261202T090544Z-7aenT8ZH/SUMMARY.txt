@@ -1,0 +1,35 @@
+A158 complete | stage=complete
+commit=be7018e24b2d84c067506b91f7159c82f2bda109 base=0c762c4671a5bc1bad5e29cc1056ba33cd1748ae root=/data0/lzy/ZAPS-results/diag_a158_cross_host_omega1/20261202T090544Z-7aenT8ZH
+gpu=1 wall=9038.6s log=/data0/lzy/ZAPS-results/diag_a158_cross_host_omega1/20261202T090544Z-7aenT8ZH/run.log
+FFHQ 00020–00029, sigma=.05, D=K1-SCALAR; omega=1 both arms
+DPS: A152 K4 configuration, 1000 F/1000 VJP per arm; PiGDM: A154, 100 F/100 VJP per arm
+complete pairs=40/40; complete-pair F and VJP each=44000
+Planned 44000 F / 44000 VJP / 0 optimizer B / 0 input JVP
+dps_gaussian_deblur: complete | 10/10 pairs
+  PSNR -2.147933, wins=0/10, ties=0, worst=00029 (-3.319878)
+  SSIM -0.151055, wins=0/10, ties=0, worst=00028 (-0.199818)
+  LPIPS +0.236038, wins=0/10, ties=0, worst=00028 (+0.285089)
+  median K1/SCALAR 1.004x; no other PID sampled 0/10, median=None
+  SCALAR mean 202.40s; GPU {'shared': 10}; physical updates 0
+  K1 mean 205.95s; GPU {'shared': 10}; physical updates 1000
+dps_motion_deblur: complete | 10/10 pairs
+  PSNR -7.414149, wins=0/10, ties=0, worst=00029 (-8.446265)
+  SSIM -0.340998, wins=0/10, ties=0, worst=00023 (-0.378385)
+  LPIPS +0.602633, wins=0/10, ties=0, worst=00023 (+0.639336)
+  median K1/SCALAR 1.066x; no other PID sampled 0/10, median=None
+  SCALAR mean 196.75s; GPU {'shared': 10}; physical updates 0
+  K1 mean 202.25s; GPU {'shared': 10}; physical updates 1000
+pigdm_gaussian_deblur: complete | 10/10 pairs
+  PSNR -0.171924, wins=0/10, ties=0, worst=00029 (-0.492670)
+  SSIM -0.028796, wins=0/10, ties=0, worst=00029 (-0.053978)
+  LPIPS +0.040883, wins=0/10, ties=0, worst=00028 (+0.096258)
+  median K1/SCALAR 1.023x; no other PID sampled 0/10, median=None
+  SCALAR mean 22.36s; GPU {'shared': 10}; physical updates 0
+  K1 mean 24.44s; GPU {'shared': 10}; physical updates 100
+pigdm_motion_deblur: complete | 10/10 pairs
+  PSNR -0.713519, wins=0/10, ties=0, worst=00029 (-1.360792)
+  SSIM -0.094151, wins=0/10, ties=0, worst=00023 (-0.157332)
+  LPIPS +0.086629, wins=0/10, ties=0, worst=00029 (+0.146841)
+  median K1/SCALAR 1.025x; no other PID sampled 0/10, median=None
+  SCALAR mean 20.94s; GPU {'shared': 10}; physical updates 0
+  K1 mean 22.83s; GPU {'shared': 10}; physical updates 100

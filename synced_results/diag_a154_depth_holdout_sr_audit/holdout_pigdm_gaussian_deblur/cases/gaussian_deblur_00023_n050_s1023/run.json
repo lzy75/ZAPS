@@ -1,0 +1,77 @@
+{
+  "case": {
+    "image_id": "00023",
+    "image": "/home/lzy/FFHQ/00000/00000/00023.png",
+    "image_sha256": "000a6cbc57b074446571c72bb42f92aa7b2df3ec98e9ef507801399e530bfc8b",
+    "task": "gaussian_deblur",
+    "key": "gaussian_deblur_00023_n050_s1023",
+    "sigma": 0.05,
+    "seed": 1023,
+    "measurement_seed": 2023,
+    "kernel_seed": 3023,
+    "mask_seed": 2001023
+  },
+  "arms": {
+    "SCALAR": {
+      "quality": {
+        "psnr": 28.45428005704338,
+        "ssim": 0.876410961151123,
+        "lpips": 0.09919299930334091
+      },
+      "raw_mse": 0.005617032264441296,
+      "full_seconds": 7.273106912150979,
+      "timing_status": "no_other_pid_sampled",
+      "method_nfe": 100,
+      "input_vjp": 100,
+      "physical_updates": 0
+    },
+    "K8": {
+      "quality": {
+        "psnr": 28.71574373995025,
+        "ssim": 0.8822725415229797,
+        "lpips": 0.09112317115068436
+      },
+      "raw_mse": 0.005287283159694789,
+      "full_seconds": 8.186050899326801,
+      "timing_status": "no_other_pid_sampled",
+      "method_nfe": 100,
+      "input_vjp": 100,
+      "physical_updates": 80
+    },
+    "K12": {
+      "quality": {
+        "psnr": 28.781095381913072,
+        "ssim": 0.8832201361656189,
+        "lpips": 0.08905349671840668
+      },
+      "raw_mse": 0.00520948722778037,
+      "full_seconds": 8.464771095663309,
+      "timing_status": "no_other_pid_sampled",
+      "method_nfe": 100,
+      "input_vjp": 100,
+      "physical_updates": 120
+    }
+  },
+  "cost": {
+    "forward_attempts": 300,
+    "forwards": 300,
+    "input_vjp_attempts": 300,
+    "input_jvp_attempts": 0,
+    "optimizer_backward_attempts": 0,
+    "graph_builds": 0,
+    "graph_actions": 0,
+    "refinement_H": 440,
+    "refinement_Ht": 240,
+    "module_dwt_analysis": 280,
+    "module_dwt_synthesis": 200,
+    "geometry_setups": 0,
+    "sr_separable_lifts": 0
+  },
+  "artifacts": {
+    "observation.pt": "ae3342d2b48a4f9985cae4b25a724d1004d9942a18f0a391b89facd427f3bcfb",
+    "SCALAR_trace.json": "52def50a9a51e8a21add8f01b86fbfcbb80c2249b0a7c8d4e538cf3d3be678d1",
+    "K8_trace.json": "36f283b026e0e83ad43c5b1ae118f3ad8568661e9709fe18ba6204b87022724d",
+    "K12_trace.json": "8178f5e2f7c2d667a95aeec989aaa1cd796cd8c735ecb7c7b8d09f483e402814"
+  },
+  "status": "complete"
+}
