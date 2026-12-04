@@ -24,6 +24,26 @@ class SyntheticScore:
         return self.model(x, t)
 
 
+def simulated_partial_production(_args, root, cfg, _gates, execution):
+    """Write one qualified image and an attempted second image, then fail."""
+    case = dict(task='super_resolution', key='sr_first', image_id='00000', image_sha256='image',
+                observation=dict(y=dict(sha256='observation')))
+    quality = dict(psnr=20., ssim=.5, lpips=.2, raw_mse=.1)
+    arms = {arm:dict(metrics=quality, accepted_direction_steps=0, metric_seconds=1.,
+                     method_equivalent_seconds=2., suffix_seconds=1.) for arm in p0.ARMS}
+    first = dict(case=case, arms=arms, status='complete', counts=dict(all=dict(
+        forwards=360, forward_attempts=360, optimizer_backward_attempts=12,
+        optimizer_backward_completed=12, physical_vjp_attempts=390, physical_vjp_completed=390)))
+    p0.protocol.write(root/'cases/sr_first/run.json', first)
+    execution['rows'].append(first)
+    runner.p0_report(root, cfg, execution['rows'])
+    second = dict(case=dict(case, key='sr_second', image_id='00001'), status='failed',
+                  counts=dict(prefix=dict(forwards=7, forward_attempts=8, physical_vjp_attempts=7)))
+    p0.protocol.write(root/'cases/sr_second/run.json', second)
+    execution.update(operation='reconstruct_case', active_case='sr_second', failed_row=second)
+    raise RuntimeError('simulated failure after one completed case')
+
+
 class ImageNetTests(TestCase):
     @classmethod
     def setUpClass(cls):
@@ -75,6 +95,78 @@ class ImageNetTests(TestCase):
             p0.verify_trace(p0.ARMS[1], [dict(first, next_t=-1, scalar=dict(first['scalar'], weight=1.))],
                             [999], 3*256*256)
 
+    def test_sr_initial_gram_bounds_are_scale_aware_and_keep_branches_exact(self):
+        from utils.noise_signal_shrink import select
+
+        m = 3*64*64
+        initial = select(200., 900., 100., m, p0.SIGMA)
+        tiny = select(200.00008, 900.00015, 99.99998, m, p0.SIGMA)
+        result = p0.sr_first_gram_pair(initial, tiny, m)
+        self.assertEqual(result['status'], 'passed')
+        self.assertGreater(result['fields']['gamma']['absolute_difference'], 0.)
+        self.assertGreater(result['fields']['residual_response_dot']['absolute_tolerance'],
+                           result['fields']['residual_response_dot']['absolute_difference'])
+        drift = p0.sr_first_gram_pair(initial, select(200.01, 900.03, 100., m, p0.SIGMA), m)
+        self.assertEqual(drift['status'], 'failed')
+        self.assertFalse(drift['fields']['residual_energy']['passed'])
+        positive = select(1e-8, 900., 100., m, p0.SIGMA)
+        negative = select(-1e-8, 900., 100., m, p0.SIGMA)
+        mismatch = p0.sr_first_gram_pair(positive, negative, m)
+        self.assertEqual(mismatch['status'], 'failed')
+        self.assertIn('residual_response_dot_positive', mismatch['discrete_mismatches'])
+        different_m = p0.sr_first_gram_pair(initial, dict(initial, noise_energy=1.), m)
+        self.assertIn('noise_energy', different_m['discrete_mismatches'])
+        self.assertEqual(different_m['status'], 'failed')
+
+    def test_repeat_adjoint_records_cost_and_refuses_large_drift(self):
+        op = p0.operator(dict(task='super_resolution'), 'cpu', size=32)
+        residual = torch.linspace(-1, 1, 3*8*8).view(1,3,8,8)
+        report = {}
+        p0.sr_repeat_adjoint_gate(op, residual, report)
+        self.assertEqual(report['status'], 'passed')
+        self.assertEqual(len(report['pairs']), 6)
+        self.assertEqual(report['costs']['physical_vjp_completed'], 4)
+        self.assertEqual(report['costs']['physical_backend_forwards'], 4)
+        self.assertEqual(report['costs']['score_input_vjp'], 0)
+
+        original = op.transpose
+        calls = iter((1., 1., 1.01, 1.))
+        with patch.object(op, 'transpose', lambda val: original(val)*next(calls)):
+            with self.assertRaisesRegex(ValueError, 'Repeated SR adjoint drift'):
+                p0.sr_repeat_adjoint_gate(op, residual, report)
+        self.assertEqual(report['status'], 'failed')
+        self.assertGreater(report['maximum_relative_l2'], report['relative_tolerance'])
+        self.assertEqual(report['costs']['physical_vjp_completed'], 4)
+
+    def test_partial_failure_writes_terminal_summary_without_losing_progress(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)/'p0'
+            identity = dict(commit='test')
+            p0.protocol.write(root/'status.json', dict(status='preflight_passed'))
+            p0.protocol.write(root/'gate.json', dict(preflight='passed'))
+            p0.protocol.write(root/'resolved_config.json', dict(code=identity, clock_scope='test',
+                             sources=dict(archived_run='archive')))
+            with patch('sys.argv', ['entry','p0','run','--root',folder]), \
+                    patch.object(runner, 'code_identity', return_value=identity), \
+                    patch.object(runner, 'production_p0', simulated_partial_production):
+                with self.assertRaisesRegex(RuntimeError, 'simulated failure after one completed case'):
+                    runner.main()
+            summary = p0.protocol.read(root/'SUMMARY.txt')
+            self.assertEqual(summary, p0.protocol.read(root/'summary.json'))
+            self.assertEqual(summary['status'], 'failed')
+            self.assertEqual(summary['phase'], 'run')
+            self.assertIn('simulated failure', summary['error'])
+            self.assertEqual(summary['completed_cases'], 1)
+            self.assertEqual(summary['planned_cases'], 20)
+            self.assertEqual(summary['failed_case'], 'sr_second')
+            self.assertEqual(summary['counts']['forward_attempts'], 360)
+            self.assertEqual(summary['cumulative_attempt_counts']['forward_attempts'], 368)
+            self.assertEqual(summary['cumulative_attempt_counts']['physical_vjp_attempts'], 397)
+            self.assertEqual(p0.protocol.read(root/'progress.json')['status'], 'running')
+            self.assertEqual(p0.protocol.read(root/'cases/sr_first/run.json')['status'], 'complete')
+            self.assertEqual(p0.protocol.read(root/'cases/sr_second/run.json')['status'], 'failed')
+            self.assertTrue((root/'paired.csv').is_file())
+
     def test_real_a114_cpu_unroll_on_both_operators(self):
         for task, seed in p0.SEED_OFFSETS.items():
             with self.subTest(task=task), tempfile.TemporaryDirectory() as folder:
@@ -102,6 +194,7 @@ class ImageNetTests(TestCase):
                 self.assertEqual(sum(c['input_vjp_attempts'] for c in row['counts'].values()), 0)
                 if task == 'super_resolution':
                     self.assertGreater(row['counts']['prefix']['physical_vjp_completed'], 0)
+                    self.assertEqual(row['pairing']['sr_first_gram']['status'], 'passed')
                 else:
                     self.assertEqual(row['counts']['prefix']['physical_vjp_completed'], 0)
                 self.assertGreater(row['arms'][p0.ARMS[2]]['accepted_direction_steps'], 0)

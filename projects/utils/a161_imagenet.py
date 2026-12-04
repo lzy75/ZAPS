@@ -21,6 +21,10 @@ ARMS = a114.ARMS
 SIZE = 256
 SIGMA = .05
 TOL = 2e-5
+FP32_EPS = 2**-23
+SR_PAIR_RTOL = 64 * FP32_EPS
+SR_REPEAT_COUNT = 4
+SR_REPEAT_RTOL = 64 * FP32_EPS
 METRICS = (*a114.METRICS, 'raw_mse')
 COMPARE = ((ARMS[1], ARMS[0]), (ARMS[2], ARMS[1]), (ARMS[2], ARMS[0]))
 SEED_OFFSETS = {'inpainting': 201000, 'super_resolution': 1000}
@@ -53,6 +57,45 @@ def tensor_id(value):
 
 def config(task, size=SIZE, level=3):
     return dict(protocol.config(task), img_size=size, level=level)
+
+
+def sr_first_gram_pair(first, second, measurements):
+    """Audit the original SR scalar calculations at the common suffix entry."""
+    discrete = ('noise_energy', 'reason', 'resolved')
+    errors = [key for key in discrete if first[key] != second[key]]
+    matching_schema = first.keys() == second.keys()
+    report = dict(status='failed', same_fields=matching_schema, discrete_mismatches=errors,
+                  measurements=measurements, fp32_relative_envelope=SR_PAIR_RTOL, fields={})
+    if not matching_schema:
+        return report
+
+    # Preserve the zero/positive branches of the original shrinkage calculation.
+    # The cross-field tolerances are measured in physical or scalar natural units
+    # so cancellation in the inner product or predicted residual is not a divisor.
+    clipped_fields = ('weight', 'gamma', 'signal_variance', 'residual_response_dot')
+    errors.extend(f'{key}_positive' for key in clipped_fields if key in first and
+                  (first[key] > 0) != (second[key] > 0))
+    scales = dict(weight=1., gamma=0., signal_variance=SIGMA**2)
+    if first['resolved'] and second['resolved']:
+        r2 = max(first['residual_energy'], second['residual_energy'])
+        d2 = max(first['response_energy'], second['response_energy'])
+        scales.update(residual_energy=r2, response_energy=d2,
+                      residual_response_dot=math.sqrt(r2)*math.sqrt(d2),
+                      predicted_residual=r2, signal_variance=max(r2/measurements, SIGMA**2),
+                      gamma=math.sqrt(r2)/math.sqrt(d2))
+    for key, scale in scales.items():
+        values = (first[key], second[key])
+        delta = abs(values[0]-values[1])
+        tolerance = SR_PAIR_RTOL * scale
+        finite = all(math.isfinite(v) for v in (*values, delta, tolerance))
+        report['fields'][key] = dict(
+            scalar=values[0] if math.isfinite(values[0]) else None,
+            direction=values[1] if math.isfinite(values[1]) else None,
+            absolute_difference=delta if finite else None, absolute_tolerance=tolerance if finite else None,
+            passed=finite and delta <= tolerance)
+    if not errors and all(row['passed'] for row in report['fields'].values()):
+        report['status'] = 'passed'
+    return report
 
 
 def verify_trace(arm, trace, grid, measurements):
@@ -199,6 +242,51 @@ def operator_gate(op, truth):
     protocol.require(all(math.isfinite(v) and v <= TOL for v in errors.values()), f'Exact adjoint gate failed: {errors}')
     return dict(status='passed', errors=errors, tolerance=TOL, shape=list(signal.shape),
                 explicit_physical_vjp=4 if hasattr(op, 'down_sample') else 2, forwards=0)
+
+
+def sr_repeat_adjoint_gate(op, residual, report):
+    """Repeat the actual target Hᵀ on one identical FP32 measurement per SR case."""
+    import torch
+
+    report.update(status='failed', input=tensor_id(residual), repeats=SR_REPEAT_COUNT,
+                  relative_tolerance=SR_REPEAT_RTOL, output_sha256=[], pairs=[],
+                  costs=dict(denoiser_forwards=0, optimizer_backwards=0,
+                             score_input_vjp=0, score_input_jvp=0, physical_backend_forwards=0,
+                             physical_vjp_attempts=0, physical_vjp_completed=0))
+    cost = report['costs']
+
+    def count_backend(*_):
+        cost['physical_backend_forwards'] += 1
+
+    outputs = []
+    start = perf_counter()
+    hook = op.down_sample.register_forward_pre_hook(count_backend)
+    try:
+        with torch.no_grad():
+            for _ in range(SR_REPEAT_COUNT):
+                cost['physical_vjp_attempts'] += 1
+                result = op.transpose(residual).detach().cpu()
+                cost['physical_vjp_completed'] += 1
+                protocol.require(result.dtype == torch.float32 and torch.isfinite(result).all(),
+                                 'Nonfinite or non-FP32 repeated SR adjoint')
+                report['output_sha256'].append(tensor_id(result)['sha256'])
+                outputs.append(result.double())
+        for j, second in enumerate(outputs):
+            for i, first in enumerate(outputs[:j]):
+                diff = (first-second).abs()
+                relative = float(diff.norm() / max(first.norm(), second.norm(), 1e-30))
+                report['pairs'].append(dict(first=i+1, second=j+1, relative_l2=relative,
+                                            maximum_absolute=float(diff.max())))
+        report['maximum_relative_l2'] = max(pair['relative_l2'] for pair in report['pairs'])
+        protocol.require(report['maximum_relative_l2'] <= SR_REPEAT_RTOL,
+                         f"Repeated SR adjoint drift: {report['maximum_relative_l2']} > {SR_REPEAT_RTOL}")
+        protocol.require(cost['physical_vjp_attempts'] == cost['physical_vjp_completed'] ==
+                         cost['physical_backend_forwards'] == SR_REPEAT_COUNT,
+                         'Repeated SR adjoint cost differs')
+        report['status'] = 'passed'
+    finally:
+        hook.remove()
+        report['seconds'] = perf_counter()-start
 
 
 def observation(case, truth):
@@ -378,7 +466,13 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
                 scalar = detail['trace'][0]['scalar']
                 if first_gram is None:
                     first_gram = scalar
-                protocol.require(scalar == first_gram, 'Initial scalar and direction Gram differ')
+                elif sr:
+                    pair = sr_first_gram_pair(first_gram, scalar, observation_meta['effective_measurements'])
+                    journal['pairing']['sr_first_gram'] = pair
+                    protocol.write(record, journal)
+                    protocol.require(pair['status'] == 'passed', 'Initial SR scalar and direction Gram differ')
+                else:
+                    protocol.require(scalar == first_gram, 'Initial scalar and direction Gram differ')
             if final_rng is None:
                 final_rng = detail['final_rng']
             protocol.require(rng_equal(final_rng, detail['final_rng']), 'A114 suffix RNG differs across arms')
