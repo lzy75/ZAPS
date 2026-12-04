@@ -1,8 +1,10 @@
 """CPU regression using the actual native sampler loops and frozen A160 ledger."""
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 import csv
 import io
+import os
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -117,6 +119,7 @@ class A160Tests(unittest.TestCase):
                             baseline = direct_native(cfg, case, model, op, y, count)
                         rt.check_budget(cfg, count)
                         arms = {}
+                        ledgers = {}
                         for arm in a160.ARMS:
                             with rt.counted(model) as count:
                                 arms[arm] = rt.reconstruct(cfg, case, arm, model, wave, y, mask, psf, count)
@@ -125,6 +128,16 @@ class A160Tests(unittest.TestCase):
                             physical = (len(cfg['positions']) if arm == 'OURS' and host != 'pigdm' and
                                         task == 'super_resolution' else 0)
                             self.assertEqual(count['physical_Ht_vjp_completed'], physical)
+                            ledgers[arm] = rt.operation_ledger(cfg, arm, count)
+                        self.assertEqual(ledgers['BASE']['base'], ledgers['OURS']['base'])
+                        self.assertEqual(ledgers['BASE']['extra'], dict.fromkeys(rt.OPERATIONS, 0))
+                        ours = ledgers['OURS']
+                        positions = len(cfg['positions'])
+                        self.assertEqual(ours['selector_H'], {'zaps': 60, 'pigdm': 100, 'dps': 3000}[host])
+                        self.assertEqual(ours['extra']['Ht'], positions)
+                        self.assertEqual(ours['extra']['DWT_analysis'], 2 * positions)
+                        self.assertEqual(ours['K1_H'], 2 * positions + ours['extra']['DWT_synthesis'])
+                        self.assertEqual(ours['extra']['H'], ours['selector_H'] + ours['K1_H'])
                         self.assertTrue(torch.equal(baseline, arms['BASE'][0]))
                         self.assertEqual(arms['BASE'][1], arms['OURS'][1])
                         self.assertFalse(torch.equal(arms['BASE'][0], arms['OURS'][0]))
@@ -146,6 +159,20 @@ class A160Tests(unittest.TestCase):
         self.assertEqual(scales, {'gaussian_deblur': .3, 'motion_deblur': .3,
                                  'inpainting': .5, 'super_resolution': .3})
         self.assertEqual(protocol.cpu_pigdm_schedule().alphas.device.type, 'cpu')
+
+    def test_native_self_adjoint_h_is_counted_once_and_a149_noise_can_be_shared(self):
+        from modules.degradations import get_operator
+        from utils import diag_a149_physical_diagonal_confirmation as a149
+
+        counts = {'operator_actions': {}}
+        originals = [get_operator('gaussian_deblur', device='cpu') for _ in range(2)]
+        case = make_case('gaussian_deblur')
+        x = torch.linspace(-1., 1., 192).reshape(1, 3, 8, 8)
+        with patch.object(a149, 'operator', return_value=originals[0]):
+            measured = rt.measured_operator('zaps', case, 'cpu', None, counts)
+        self.assertTrue(torch.equal(measured.H(x), measured.transpose(x)))
+        self.assertEqual(counts['operator_actions'], dict(H=1, Ht=1))
+        self.assertTrue(torch.equal(rt.observe(measured, x, case), rt.observe(originals[1], x, case)))
 
     def test_full_resolution_native_operator_and_mask_preflight(self):
         with TemporaryDirectory() as temp:
@@ -255,9 +282,10 @@ class A160Tests(unittest.TestCase):
                     image.verify()
             rows, pending = a160.load_completed(root, common, configs)
             self.assertEqual(pending, {name: []})
-            with patch.object(rt.panel.admission, 'check') as gpu_check:
+            with patch.object(rt.panel.admission, 'check') as gpu_check, redirect_stdout(io.StringIO()) as output:
                 a160.execute(root, ('zaps',), 0, common, configs, {})
                 gpu_check.assert_not_called()
+            self.assertIn('A160 partial | validated pairs 1/120', output.getvalue())
             text = (root / 'SUMMARY.txt').read_text()
             self.assertIn('zaps_inpainting | partial 1/10', text)
             self.assertIn('LPIPS BASE=0.200000 OURS=0.150000 Δ=-0.050000 wins=1/1 (100%)', text)
@@ -279,6 +307,8 @@ class A160Tests(unittest.TestCase):
                 pair.update({f'{arm}_seconds': base * (ratio if arm == 'OURS' else 1),
                              f'{arm}_timing_status': 'no_other_pid_sampled', f'{arm}_F': 300,
                              f'{arm}_VJP': 0, f'{arm}_optimizer_B': 10})
+                pair.update({f'{arm}_{key}': 0 for key in a160.ACTION_KEYS})
+            pair.update({f'delta_{key}': 0 for key in rt.OPERATIONS})
             for metric, sign in (('psnr', 1), ('ssim', 1), ('lpips', -1)):
                 pair.update({f'BASE_{metric}': 3., f'OURS_{metric}': 3. + sign * delta,
                              f'delta_{metric}': sign * delta})
@@ -291,14 +321,70 @@ class A160Tests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             common = dict(code={'commit': 'test', 'native_parent': protocol.PARENT})
-            all_rows = {name: [dict(rows[i % 2], image_id=image_id) for i, image_id in enumerate(protocol.IDS)]
+            all_rows = {name: [dict(rows[0], image_id=image_id) for image_id in protocol.IDS]
                         for name in protocol.CELL_NAMES}
+            all_rows['dps_inpainting'] = [dict(rows[1], image_id=image_id) for image_id in protocol.IDS]
+            all_rows['zaps_super_resolution'] = [dict(rows[0], image_id=image_id, delta_psnr=.03)
+                                                 for image_id in protocol.IDS]
             zaps = {name: pairs for name, pairs in all_rows.items() if name.startswith('zaps_')}
             a160.write_report(root, common, zaps)
             self.assertIn('A160 partial | validated pairs 40/120', (root / 'SUMMARY.txt').read_text())
+            self.assertIn('blur_6_cells | incomplete', (root / 'SUMMARY.txt').read_text())
             a160.write_report(root, common, all_rows)
             self.assertIn('A160 complete | validated pairs 120/120', (root / 'SUMMARY.txt').read_text())
+            report = a160.files.read(root / 'summary.json')
+            self.assertEqual(report['matrix']['all_12_cells']['verdict'], 'negative')
+            self.assertEqual(report['matrix']['blur_6_cells']['verdict'], 'positive')
+            self.assertEqual(report['matrix']['all_12_cells']['categories']['uncertain'], ['zaps_super_resolution'])
+            self.assertEqual(report['matrix']['all_12_cells']['categories']['negative'], ['dps_inpainting'])
+            self.assertIn('OURS−BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP=', (root / 'SUMMARY.txt').read_text())
             self.assertEqual(len((root / 'paired_per_image.csv').read_text().splitlines()), 121)
+
+    def test_entry_refuses_shared_and_a71_writes_and_internal_symlinks(self):
+        from utils import diag_shrink_multitask
+
+        with TemporaryDirectory() as temp:
+            directory = Path(temp).resolve()
+            shared, a71, safe = (directory / name for name in ('shared', 'a71', 'safe'))
+            for path in (shared, a71, safe):
+                path.mkdir()
+            alias = directory / 'alias'
+            alias.symlink_to(a71, target_is_directory=True)
+            asset = a71 / 'motion_kernel.npy'
+            asset.write_bytes(b'keep')
+            (safe / 'cells').symlink_to(a71, target_is_directory=True)
+            with patch.object(diag_shrink_multitask, 'ROOT', str(a71)), \
+                    patch.dict(os.environ, CUDA_VISIBLE_DEVICES='0'), patch.object(a160, 'qualify_session') as qualify:
+                for target in (shared / 'new', alias / 'new', safe):
+                    args = ['a160', '--root', str(target), '--shared-checkout', str(shared), '--gpu', '0']
+                    with patch.object(sys, 'argv', args), self.assertRaisesRegex(ValueError, 'overlaps|symlink'):
+                        a160.main()
+                qualify.assert_not_called()
+            self.assertEqual(list(shared.iterdir()), [])
+            self.assertEqual(list(a71.iterdir()), [asset])
+            self.assertEqual(asset.read_bytes(), b'keep')
+            self.assertEqual(list(safe.iterdir()), [safe / 'cells'])
+
+    def test_entry_retains_old_summary_on_qualified_input_overlap_or_lock_failure(self):
+        with TemporaryDirectory() as temp:
+            directory = Path(temp).resolve()
+            root = directory / 'results'
+            root.mkdir()
+            summary = root / 'SUMMARY.txt'
+            summary.write_text('old summary\n')
+            args = ['a160', '--root', str(root), '--gpu', '0']
+            with patch.object(sys, 'argv', args), patch.dict(os.environ, CUDA_VISIBLE_DEVICES='0'), \
+                    patch.object(a160, 'qualify_session', return_value=({}, {}, {})), \
+                    patch.object(a160, 'qualified_inputs', return_value=[root / 'kernel.npy']), \
+                    redirect_stdout(io.StringIO()) as stdout:
+                with self.assertRaisesRegex(ValueError, 'overlaps'):
+                    a160.main()
+                self.assertFalse((root / '.a160.lock').exists())
+                with patch.object(a160, 'qualified_inputs', return_value=[]), a160.exclusive(root / '.a160.lock'):
+                    with self.assertRaisesRegex(RuntimeError, 'lock is held'):
+                        a160.main()
+                self.assertEqual(stdout.getvalue(), '')
+            self.assertEqual(summary.read_text(), 'old summary\n')
 
     def test_hosts_from_separate_batches_are_qualified_together(self):
         with TemporaryDirectory() as temp:

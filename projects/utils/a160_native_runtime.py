@@ -17,6 +17,8 @@ HOSTS = ('zaps', 'pigdm', 'dps')
 TASKS = ('gaussian_deblur', 'motion_deblur', 'inpainting', 'super_resolution')
 ARMS = ('BASE', 'OURS')
 BUDGETS = {'zaps': (300, 0, 10), 'pigdm': (100, 100, 0), 'dps': (1000, 1000, 0)}
+OPERATIONS = ('H', 'Ht', 'DWT_analysis', 'DWT_synthesis', 'physical_Ht_VJP')
+SELECTOR_H = {'zaps': 2, 'pigdm': 1, 'dps': 3}
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -136,7 +138,7 @@ def run_zaps(cfg, case, arm, model, op, y, counts):
             r = select(residual.detach(), op).double()
             a = alpha.sqrt().clamp(min=1e-8)
             d = select(op.H(clean.detach() + q.detach() / a) - op.H(clean.detach()), op).double()
-            counts['selector_H'] += 2
+            counts['selector_steps'] += 1
             scalar = shrink.select(physical_dot(r, d), physical_dot(r, r), physical_dot(d, d),
                                    r.numel(), case['sigma'])
             delta = refine(q.detach(), r, float(alpha), scalar, t, clean.detach())
@@ -188,6 +190,7 @@ def run_native(cfg, case, arm, model, wave, op, y, counts, progress):
     files.require(list(scalar) == (cfg['grid'] if arm == 'OURS' else []) and
                   all((row['omega'], row['gamma']) == (scalar[row['t']]['weight'], scalar[row['t']]['gamma'])
                       for row in trace), 'A160 K1 did not use the original native scalar target')
+    counts['selector_steps'] = len(scalar)
     return output, history.fingerprint(details, shared.rng(), counts, host), trace
 
 
@@ -195,9 +198,19 @@ def run_native(cfg, case, arm, model, wave, op, y, counts, progress):
 def counted(model):
     """Measure host-level VJP calls, including completion, independently of native counters."""
     import torch
+    from modules.wavelet import OrthogonalDWT2D
 
     grad = torch.autograd.grad
     nesting = 0
+    analysis, synthesis = OrthogonalDWT2D.analysis, OrthogonalDWT2D.synthesis
+
+    def measure_analysis(wave, *args, **kwargs):
+        count['drawn_dwt_analysis'] += 1
+        return analysis(wave, *args, **kwargs)
+
+    def measure_synthesis(wave, *args, **kwargs):
+        count['drawn_dwt_synthesis'] += 1
+        return synthesis(wave, *args, **kwargs)
 
     def measure_grad(*args, **kwargs):
         nonlocal nesting
@@ -222,10 +235,12 @@ def counted(model):
         native.initialize_counts(count)
         count.update(input_vjp_calls=0, input_vjp_completed=0, input_jvp_attempts=0,
                      nested_checkpoint_grad_calls=0, nested_checkpoint_grad_completed=0,
-                     physical_Ht_vjp_calls=0, physical_Ht_vjp_completed=0, selector_H=0)
+                     physical_Ht_vjp_calls=0, physical_Ht_vjp_completed=0, selector_steps=0,
+                     operator_actions={}, drawn_dwt_analysis=0, drawn_dwt_synthesis=0)
         with patch.object(torch.autograd, 'grad', measure_grad), \
                 patch.multiple(torch.autograd.functional, vjp=unexpected, jvp=unexpected), \
-                patch.multiple(torch.func, vjp=unexpected, jvp=unexpected):
+                patch.multiple(torch.func, vjp=unexpected, jvp=unexpected), \
+                patch.multiple(OrthogonalDWT2D, analysis=measure_analysis, synthesis=measure_synthesis):
             yield count
 
 
@@ -241,11 +256,80 @@ def check_budget(cfg, count):
                   'A160 physical-adjoint VJP count differs from native operator')
 
 
+def measured_operator(host, case, device, kernel, counts):
+    actions = counts['operator_actions']
+    if host == 'pigdm':
+        # The native solve reports one adjoint even for its fused FFT branch.
+        # Keep its counters separate from A118, which uses overlapping keys.
+        return parent.operator(host, case, device, kernel, actions)
+    op = parent.operator(host, case, device, kernel)
+    inside_adjoint = False
+
+    def measure_adjoint(fn):
+        def apply(*args, **kwargs):
+            nonlocal inside_adjoint
+            actions['Ht'] = actions.get('Ht', 0) + 1
+            inside_adjoint = True
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                inside_adjoint = False
+        return apply
+
+    forward = op.H
+
+    def measure_forward(*args, **kwargs):
+        if not inside_adjoint:
+            actions['H'] = actions.get('H', 0) + 1
+        return forward(*args, **kwargs)
+
+    op.H = measure_forward
+    op.transpose = measure_adjoint(op.transpose)
+    if case['task'] == 'super_resolution':
+        # The host SR mapping is on op.transpose, the exact K1 adjoint is on op.base.
+        op.base.transpose = measure_adjoint(op.base.transpose)
+    return op
+
+
+def operation_ledger(cfg, arm, counts):
+    """Reconcile observed logical calls with the native host and A118 step books."""
+    host = cfg['host']
+    f, _, backwards = BUDGETS[host]
+    zaps = host == 'zaps'
+    positions = len(cfg['positions']) if arm == 'OURS' else 0
+    scalar_steps = (positions if zaps else len(cfg['grid'])) if arm == 'OURS' else 0
+    extra_h = SELECTOR_H[host] * scalar_steps
+    actions = counts['operator_actions']
+    if host == 'pigdm':
+        measured_h = actions.get('base_H_actions', 0) + actions.get('module_H_actions', 0)
+        measured_ht = actions.get('base_adjoint_actions', 0) + actions.get('module_adjoint_actions', 0)
+        files.require(actions.get('module_H_actions', 0) == extra_h and
+                      actions.get('base_regularized_solves', 0) == f, 'A160 PiGDM native action ledger differs')
+    else:
+        measured_h, measured_ht = (actions.get(key, 0) for key in ('H', 'Ht'))
+    if 'module_H_actions' in counts:
+        files.require(counts['module_H_actions'] == extra_h, 'A160 DPS A88 selector action ledger differs')
+
+    k1_h, k1_ht = counts['refinement_H'], counts['refinement_Ht']
+    analysis, synthesis = counts['module_dwt_analysis'], counts['module_dwt_synthesis']
+    files.require(counts['selector_steps'] == scalar_steps and k1_ht == counts['module_adjoint_actions'] == positions and
+                  k1_h == 2 * positions + synthesis and analysis == 2 * positions and 0 <= synthesis <= positions,
+                  'A160 K1 or selector action coverage differs')
+    baseline = dict(zip(OPERATIONS, (f + backwards, f if host != 'dps' else 0,
+                                     f if zaps else 0, f if zaps else 0, 0)))
+    extra = dict(zip(OPERATIONS, (extra_h + k1_h, k1_ht, analysis, synthesis,
+                                  counts['physical_Ht_vjp_completed'])))
+    observed = (measured_h, measured_ht, counts['drawn_dwt_analysis'], counts['drawn_dwt_synthesis'])
+    files.require(observed == tuple(baseline[key] + extra[key] for key in OPERATIONS[:-1]),
+                  f'A160 measured H/Ht/DWT totals differ for {host}/{cfg["task"]}/{arm}: {observed}')
+    return dict(base=baseline, extra=extra, selector_H=extra_h, K1_H=k1_h)
+
+
 def reconstruct(cfg, case, arm, model, wave, y, mask, kernel, counts, progress=None):
     import torch
 
     host = cfg['host']
-    op = parent.operator(host, case, model.device, kernel, counts)
+    op = measured_operator(host, case, model.device, kernel, counts)
     files.require(masked_identity(mask_of(op)) == mask, 'A160 native observation mask changed')
     entry = {}
 
@@ -259,6 +343,7 @@ def reconstruct(cfg, case, arm, model, wave, y, mask, kernel, counts, progress=N
         else:
             output, state, trace = run_native(cfg, case, arm, model, wave, op, y, counts, progress)
     check_budget(cfg, counts)
+    operation_ledger(cfg, arm, counts)
     files.require(bool(torch.isfinite(output).all()) and output.dtype == torch.float32 and
                   output.shape == (1, 3, cfg['size'], cfg['size']), 'A160 reconstruction shape or values differ')
     files.require([row['t'] for row in trace] == (cfg['positions'] if arm == 'OURS' else []) and

@@ -1,7 +1,7 @@
 """A160: paired native BASE vs original shrinkage, scalar anchor, and physical K1."""
 import argparse
 import csv
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 import math
 import os
 from pathlib import Path
@@ -17,6 +17,8 @@ from utils.a54_session import exclusive
 ARMS, METRICS, files = rt.ARMS, rt.parent.METRICS, rt.files
 GALLERY = ('GT.png', 'OBS.png', 'BASE.png', 'OURS.png')
 ARTIFACTS = ('observation.pt', 'BASE_trace.json', 'OURS_trace.json')
+ACTION_KEYS = tuple(f'{kind}_{key}' for kind in ('base', 'extra') for key in rt.OPERATIONS) + ('selector_H', 'K1_H')
+BLUR_CELLS = tuple(f'{host}_{task}' for host in rt.HOSTS for task in ('gaussian_deblur', 'motion_deblur'))
 
 
 def requested_hosts(value):
@@ -37,7 +39,7 @@ def cell_path(root, name):
     return root / 'cells' / name
 
 
-def qualify_session(root, hosts, images, a102, a154):
+def existing_hosts(root):
     present = set()
     cells = root / 'cells'
     if cells.exists():
@@ -47,8 +49,10 @@ def qualify_session(root, hosts, images, a102, a154):
                            all(path.name == 'resolved_config.json.tmp' for path in folder.iterdir())),
                           f'A160 unexpected or unbound cell: {folder}')
             present.add(folder.name.split('_', 1)[0])
-    all_hosts = tuple(host for host in rt.HOSTS if host in present or host in hosts)
-    common, configs, gate = protocol.qualify(all_hosts, images, a102, a154)
+    return present
+
+
+def validate_session(root, common, configs):
     common_path = root / 'resolved_config.json'
     if common_path.exists():
         files.require(files.read(common_path) == common, 'A160 root code, input, software or protocol changed')
@@ -59,7 +63,41 @@ def qualify_session(root, hosts, images, a102, a154):
         path = cell_path(root, name) / 'resolved_config.json'
         if path.exists():
             files.require(files.read(path) == cfg, f'A160 cell configuration or inputs changed: {name}')
+
+
+def qualify_session(root, hosts, images, a102, a154):
+    present = existing_hosts(root)
+    all_hosts = tuple(host for host in rt.HOSTS if host in present or host in hosts)
+    common, configs, gate = protocol.qualify(all_hosts, images, a102, a154)
+    validate_session(root, common, configs)
     return common, configs, gate
+
+
+def protect_output(root, paths):
+    files.require(root.resolve() == root, f'A160 resolved output path changed: {root}')
+    for path in paths:
+        protected = Path(path).resolve()
+        files.require(not (root.is_relative_to(protected) or protected.is_relative_to(root)),
+                      f'A160 output overlaps frozen input or checkout: {root} and {protected}')
+    if root.exists():
+        files.require(root.is_dir(), f'A160 output root is not a directory: {root}')
+        for folder, dirs, names in os.walk(root, followlinks=False):
+            for name in (*dirs, *names):
+                path = Path(folder) / name
+                files.require(not path.is_symlink(), f'A160 symlink inside output root: {path}')
+
+
+def qualified_inputs(common, configs, gate):
+    software = gate['software_sources']
+    inputs = [common['checkpoint']['path'], software['metrics_code'], software['python']]
+    inputs.extend(item['path'] for item in software['lpips_weights'].values())
+    dirs = [software['guided_diffusion']]
+    for cfg, _ in configs.values():
+        inputs.extend(cfg['source_sha256'])
+        inputs.extend(case['image'] for case in cfg['cases'])
+        if cfg['host'] == 'dps':
+            dirs.append(cfg['archived_dps_root'])
+    return [*dirs, *(Path(path).resolve().parent for path in inputs)]
 
 
 def pair_id(common, cfg, case):
@@ -86,6 +124,7 @@ def validate_pair(folder, row, cfg, case, expected):
                   f'A160 observation, initial state, or RNG differs: {folder}')
     for arm, record in row['arms'].items():
         rt.check_budget(cfg, record['counts'])
+        rt.operation_ledger(cfg, arm, record['counts'])
         files.require(record['status'] == 'complete' and math.isfinite(record['seconds']) and
                       record['seconds'] > 0 and set(record['quality']) == set(METRICS) and
                       all(math.isfinite(x) for x in record['quality'].values()) and
@@ -141,15 +180,21 @@ def paired_csv_row(cfg, row):
     for arm in ARMS:
         record = row['arms'][arm]
         counts = record['counts']
+        ledger = rt.operation_ledger(cfg, arm, counts)
         result.update({f'{arm}_{metric}': record['quality'][metric] for metric in METRICS},
                       **{f'{arm}_raw_mse': record['raw_mse'], f'{arm}_seconds': record['seconds'],
                          f'{arm}_observation_mse': record['observation_mse'],
                          f'{arm}_F': counts['forwards'], f'{arm}_VJP': counts['input_vjp_completed'],
                          f'{arm}_optimizer_B': counts['optimizer_backward_completed'],
-                         f'{arm}_physical_Ht_VJP': counts['physical_Ht_vjp_completed'],
                          f'{arm}_timing_status': record['timing_status'], f'{arm}_K1_updates': record['k1_updates']})
+        for group in ('base', 'extra'):
+            result.update({f'{arm}_{group}_{key}': value for key, value in ledger[group].items()})
+        result.update({f'{arm}_{key}': ledger[key] for key in ('selector_H', 'K1_H')})
     for metric in METRICS:
         result[f'delta_{metric}'] = result[f'OURS_{metric}'] - result[f'BASE_{metric}']
+    for key in rt.OPERATIONS:
+        result[f'delta_{key}'] = sum(result[f'OURS_{group}_{key}'] - result[f'BASE_{group}_{key}']
+                                     for group in ('base', 'extra'))
     result['OURS_over_BASE_seconds'] = result['OURS_seconds'] / result['BASE_seconds']
     return result
 
@@ -177,7 +222,27 @@ def summarize(rows):
                                              for arm in ARMS) for row in rows),
                   gpu_uuids=sorted({row['gpu'] for row in rows}))
     counts = {arm: {key: rows[0][f'{arm}_{key}'] for key in ('F', 'VJP', 'optimizer_B')} for arm in ARMS}
-    return dict(metrics=stats, timing=clocks, per_image_counts=counts)
+    costs = {arm: {key: sum(row[f'{arm}_{key}'] for row in rows) for key in ACTION_KEYS} for arm in ARMS}
+    delta = {key: sum(row[f'delta_{key}'] for row in rows) for key in rt.OPERATIONS}
+    return dict(metrics=stats, timing=clocks, per_image_counts=counts, cell_actions=costs,
+                cell_actions_delta=delta)
+
+
+def quality_verdict(metrics):
+    psnr, ssim, lpips = (metrics[key] for key in METRICS)
+    if psnr['delta'] <= 0 or ssim['delta'] < 0 or lpips['delta'] > 0:
+        return 'negative'
+    if psnr['delta'] < .1 or psnr['wins'] < 7:
+        return 'uncertain'
+    return 'positive'
+
+
+def matrix_verdict(cells, names):
+    categories = {key: [] for key in ('negative', 'uncertain', 'positive', 'incomplete')}
+    for name in names:
+        categories[cells[name]['quality_verdict']].append(name)
+    verdict = next(key for key in ('incomplete', 'negative', 'uncertain', 'positive') if categories[key])
+    return dict(verdict=verdict, categories=categories)
 
 
 def write_report(root, common, rows, *, error=None):
@@ -193,26 +258,27 @@ def write_report(root, common, rows, *, error=None):
              f'commit={common["code"]["commit"]} parent={common["code"]["native_parent"]}',
              'FFHQ 00020–00029, sigma=0.05 in model coordinates; delta=OURS−BASE.',
              'PSNR/SSIM higher is better; LPIPS lower is better. Reported F/VJP count denoiser work.',
-             'Physical adjoint VJP calls (ZAPS/DPS SR) are measured separately in paired_per_image.csv.',
+             'Operator counts below are logical calls. Ht includes the native ZAPS SR mapping or PiGDM solve as applicable.',
+             'Physical Ht VJPs are included in Ht work and listed separately from denoiser VJP.',
              f'Validated totals BASE {totals["BASE"]}; OURS {totals["OURS"]}.',
              'Clocks include native reconstruction to CPU output; observation creation and metrics are separate.']
     if error:
         report['error'] = error
         lines.append(f'Failure: {error}')
+    matrix_index = len(lines)
     for name in protocol.CELL_NAMES:
         data = rows.get(name, ())
         state = 'complete' if len(data) == expected else ('partial' if data else 'pending')
-        field = report['cells'][name] = dict(status=state, pairs=len(data), required=expected)
+        field = report['cells'][name] = dict(status=state, pairs=len(data), required=expected,
+                                            quality_verdict='incomplete')
         lines.append(f'{name} | {state} {len(data)}/{expected}')
         if not data:
             continue
         group = field['group'] = summarize(data)
         if state == 'complete':
-            metrics = group['metrics']
-            joint = (metrics['psnr']['delta'] >= .1 and metrics['psnr']['wins'] >= 7 and
-                     metrics['ssim']['delta'] >= 0 and metrics['lpips']['delta'] <= 0)
-            field['joint_quality_gate'] = joint
-            lines.append(f'  Joint quality gate {"PASS" if joint else "FAIL"}')
+            field['quality_verdict'] = quality_verdict(group['metrics'])
+            field['joint_quality_gate'] = field['quality_verdict'] == 'positive'
+        lines.append(f'  Quality verdict {field["quality_verdict"]}')
         for metric, row in group['metrics'].items():
             lines.append(f'  {metric.upper()} BASE={row["BASE"]:.6f} OURS={row["OURS"]:.6f} '
                          f'Δ={row["delta"]:+.6f} wins={row["wins"]}/{len(data)} ({row["win_rate"]:.0%}), '
@@ -226,6 +292,20 @@ def write_report(root, common, rows, *, error=None):
         lines.append('  Per image ' + ', '.join(
             f'{arm} {counts["F"]}F/{counts["VJP"]}VJP/{counts["optimizer_B"]}B'
             for arm, counts in group['per_image_counts'].items()))
+        for arm, actions in group['cell_actions'].items():
+            base, extra = ('/'.join(str(actions[f'{kind}_{key}']) for key in rt.OPERATIONS)
+                           for kind in ('base', 'extra'))
+            lines.append(f'  {arm} cell H/Ht/DWT analysis/DWT synthesis/physical VJP '
+                         f'base={base}, extra={extra} (selector H={actions["selector_H"]}, K1 H={actions["K1_H"]})')
+        delta = '/'.join(str(group['cell_actions_delta'][key]) for key in rt.OPERATIONS)
+        lines.append(f'  OURS−BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP={delta}')
+    report['matrix'] = {}
+    for label, subset in (('all_12_cells', protocol.CELL_NAMES), ('blur_6_cells', BLUR_CELLS)):
+        matrix = report['matrix'][label] = matrix_verdict(report['cells'], subset)
+        categories = matrix['categories']
+        lines.insert(matrix_index, f'{label} | {matrix["verdict"]} | ' +
+                     ', '.join(f'{key}={len(names)}' for key, names in categories.items()))
+        matrix_index += 1
     files.write(root / 'summary.json', report)
     csv_path = root / 'paired_per_image.csv'
     temporary = csv_path.with_suffix('.csv.tmp')
@@ -237,8 +317,10 @@ def write_report(root, common, rows, *, error=None):
     temporary.replace(csv_path)
     summary_path = root / 'SUMMARY.txt'
     temporary = summary_path.with_suffix('.txt.tmp')
-    temporary.write_text('\n'.join(lines) + '\n')
+    text = '\n'.join(lines) + '\n'
+    temporary.write_text(text)
     temporary.replace(summary_path)
+    return text
 
 
 def run_pair(folder, common, cfg, case, kernel, model, wave, device, gpu):
@@ -350,16 +432,17 @@ def execute(root, hosts, gpu, common, configs, gate):
     from utils.current_score_runtime_r2 import input_vjp_parameters
     from utils.historical_ffhq_runtime import precision
 
+    rows, pending = load_completed(root, common, configs)
     bind_json(root / 'resolved_config.json', common)
     for name, (cfg, _) in configs.items():
         bind_json(cell_path(root, name) / 'resolved_config.json', cfg)
     files.write(root / 'cpu_preflight.json', gate)
-    rows, pending = load_completed(root, common, configs)
     active = [name for name in protocol.CELL_NAMES if name in pending and pending[name] and
               configs[name][0]['host'] in hosts]
-    write_report(root, common, rows)
+    current = write_report(root, common, rows)
     if not active:
         print('A160 requested hosts have no remaining pairs', flush=True)
+        print(current, end='', flush=True)
         return
     stage = 'GPU admission'
     try:
@@ -382,10 +465,11 @@ def execute(root, hosts, gpu, common, configs, gate):
                             row = run_pair(folder, common, cfg, case, kernel, model, wave, device, gpu)
                             rows[name].append(paired_csv_row(cfg, row))
                             rows[name].sort(key=lambda item: item['image_id'])
-                            write_report(root, common, rows)
+                            current = write_report(root, common, rows)
     except BaseException as error:
-        write_report(root, common, rows, error=f'{stage}: {error!r}')
+        print(write_report(root, common, rows, error=f'{stage}: {error!r}'), end='', flush=True)
         raise
+    print(current, end='', flush=True)
 
 
 def main():
@@ -397,23 +481,35 @@ def main():
     parser.add_argument('--images', type=Path, default=protocol.IMAGES)
     parser.add_argument('--a102', type=Path, default=protocol.A102)
     parser.add_argument('--a154', type=Path, default=protocol.A154)
+    parser.add_argument('--shared-checkout', type=Path, default=Path.home() / 'ZAPS')
     args = parser.parse_args()
     root, images, a102, a154 = (getattr(args, name).resolve() for name in ('root', 'images', 'a102', 'a154'))
+    from utils import diag_shrink_multitask
+
     a88 = rt.history.BASE / 'diag_dps_missing_tasks/A88_ffhq_20261104'
-    protected = (images, a102, a154, protocol.REPO, a88, *(path.resolve() for path in rt.history.SOURCES.values()))
-    if any(root.is_relative_to(path) or path.is_relative_to(root) for path in protected):
-        parser.error('A160 output overlaps a code or frozen input folder')
+    protected = (images, a102, a154, protocol.REPO, args.shared_checkout, diag_shrink_multitask.ROOT,
+                 a88, *rt.history.SOURCES.values())
+    protect_output(root, protected)
+    if not args.check and (os.getenv('CUDA_VISIBLE_DEVICES') != str(args.gpu) or args.gpu < 0):
+        parser.error('A160 GPU requires exactly CUDA_VISIBLE_DEVICES=<A160_GPU>')
+    common, configs, gate = qualify_session(root, args.hosts, images, a102, a154)
+    protected += tuple(qualified_inputs(common, configs, gate))
+    protect_output(root, protected)
     if args.check:
-        common, configs, _ = qualify_session(root, args.hosts, images, a102, a154)
         if (root / 'resolved_config.json').exists():
             load_completed(root, common, configs)
         print(f'A160 CPU PREFLIGHT PASS | {len(configs)} cells | {common["code"]["commit"]}', flush=True)
         return
-    if os.getenv('CUDA_VISIBLE_DEVICES') != str(args.gpu) or args.gpu < 0:
-        parser.error('A160 GPU requires exactly CUDA_VISIBLE_DEVICES=<A160_GPU>')
     root.mkdir(parents=True, exist_ok=True)
-    with exclusive(root / '.a160.lock'):
-        common, configs, gate = qualify_session(root, args.hosts, images, a102, a154)
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(exclusive(root / '.a160.lock'))
+        except BlockingIOError as error:
+            raise RuntimeError(f'A160 result directory lock is held: {root}') from error
+        protect_output(root, protected)
+        files.require(existing_hosts(root) <= {cfg['host'] for cfg, _ in configs.values()},
+                      'A160 another batch added a host during preflight; retry qualification')
+        validate_session(root, common, configs)
         execute(root, args.hosts, args.gpu, common, configs, gate)
 
 

@@ -204,7 +204,7 @@ def qualify(hosts, images, a102, a154):
     files.require(torch.get_default_dtype() == torch.float32 and
                   Path(sources['metrics_code']).is_relative_to(PROJECTS / 'utils'),
                   'A160 default dtype or metrics code origin differs')
-    return dict(experiment='A160', schema=1, code=code, checkpoint=checkpoint,
+    return dict(experiment='A160', schema=2, code=code, checkpoint=checkpoint,
                 model_config=FFHQDiffusionModel.MODEL_CONFIG, reference=reference, images=image_hashes,
                 sigma=SIGMA, size=SIZE, software=software, precision='LEGACY_IEEE',
                 arms=list(rt.ARMS), method='original_noise_shrink_native_scalar_A118_physical_K1',
