@@ -121,7 +121,7 @@ def zaps_ours_loop(apply):
     return namespace[original.__name__]
 
 
-def run_zaps(cfg, case, arm, model, op, y, counts):
+def run_zaps(cfg, case, arm, model, op, y, counts, prefix_anchor=None):
     import torch
     from modules.zaps_algorithm import ZAPS
     from utils.diag_learning_rate_ablation import set_seed
@@ -150,6 +150,30 @@ def run_zaps(cfg, case, arm, model, op, y, counts):
         def _reverse_diffusion(self, y, **kwargs):
             if counts['forwards'] == 270:
                 entry = clock.snapshot(self, kwargs['init_noise'])
+                if prefix_anchor is not None:
+                    if 'zeta' not in prefix_anchor:
+                        prefix_anchor['zeta'] = entry['zeta'].clone()
+                        prefix_anchor['D'] = entry['D'].clone()
+                    else:
+                        files.require(cfg['task'] == 'super_resolution',
+                                      'A160 ZAPS prefix sync is only permitted for super_resolution')
+                        zeta_diff = (entry['zeta'] - prefix_anchor['zeta']).double()
+                        d_diff = (entry['D'] - prefix_anchor['D']).double()
+                        zeta_max = float(zeta_diff.abs().max())
+                        d_max = float(d_diff.abs().max())
+                        zeta_rms = float(zeta_diff.square().mean().sqrt())
+                        d_rms = float(d_diff.square().mean().sqrt())
+                        files.require(math.isfinite(zeta_max) and math.isfinite(d_max) and
+                                      zeta_rms <= 5e-2 and d_rms <= 5e-2,
+                                      f'A160 ZAPS SR prefix drift too large: zeta_rms={zeta_rms:g}, D_rms={d_rms:g}')
+                        synced = zeta_max > 0 or d_max > 0
+                        prefix_anchor['sync'] = dict(synced=synced, zeta_max_abs=zeta_max, D_max_abs=d_max,
+                                                     zeta_rms_diff=zeta_rms, D_rms_diff=d_rms)
+                        if synced:
+                            with torch.no_grad():
+                                self.zeta.copy_(prefix_anchor['zeta'].to(self.device))
+                                self.D.copy_(prefix_anchor['D'].to(self.device))
+                            entry = clock.snapshot(self, kwargs['init_noise'])
                 state['final_epoch'] = {key: evidence.tensor_id(entry[key])
                                         for key in ('initial', 'tau', 'zeta', 'D')}
                 state['final_epoch']['rng'] = evidence.rng_id(entry['cpu_rng'], entry['cuda_rng'])
@@ -325,7 +349,7 @@ def operation_ledger(cfg, arm, counts):
     return dict(base=baseline, extra=extra, selector_H=extra_h, K1_H=k1_h)
 
 
-def reconstruct(cfg, case, arm, model, wave, y, mask, kernel, counts, progress=None):
+def reconstruct(cfg, case, arm, model, wave, y, mask, kernel, counts, progress=None, prefix_anchor=None):
     import torch
 
     host = cfg['host']
@@ -339,7 +363,7 @@ def reconstruct(cfg, case, arm, model, wave, y, mask, kernel, counts, progress=N
 
     with model.model.register_forward_pre_hook(at_entry):
         if host == 'zaps':
-            output, state, trace = run_zaps(cfg, case, arm, model, op, y, counts)
+            output, state, trace = run_zaps(cfg, case, arm, model, op, y, counts, prefix_anchor=prefix_anchor)
         else:
             output, state, trace = run_native(cfg, case, arm, model, wave, op, y, counts, progress)
     check_budget(cfg, counts)

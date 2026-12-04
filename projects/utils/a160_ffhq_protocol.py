@@ -13,6 +13,13 @@ from utils import a160_native_runtime as rt
 PROJECTS = evidence.PROJECTS
 REPO = PROJECTS.parent
 PARENT = 'be7018e24b2d84c067506b91f7159c82f2bda109'
+COMPATIBLE_PRIOR_CODE = (
+    dict(
+        commit='56392d1fbc45384917d6e43d66eb5aabd0011d5b',
+        tree='234fe02d7007809a7f1f2a5828c37e77a74959c3',
+        native_parent=PARENT,
+    ),
+)
 IMAGES = Path('/home/lzy/FFHQ/00000/00000')
 A102 = Path(rt.parent.zaps.rules.ROOT)
 A154 = rt.a154.ROOT

@@ -402,6 +402,127 @@ class A160Tests(unittest.TestCase):
                     a160.qualify_session(root, ('dps',), root, root, root)
         self.assertEqual(a160.requested_hosts('zaps,pigdm,dps'), rt.HOSTS)
 
+    def test_super_resolution_pairing_across_all_hosts_and_zaps_sr_prefix_sync(self):
+        model = TinyModel()
+        wave = OrthogonalDWT2D(wave='db4', level=1)
+        truth = torch.linspace(-.17, .13, 192).reshape(1, 3, 8, 8)
+        metrics = (dict(quality=dict(psnr=20., ssim=.5, lpips=.2), raw_mse=.02),
+                   dict(quality=dict(psnr=21., ssim=.6, lpips=.18), raw_mse=.018))
+        common = dict(code={'commit': 'test', 'native_parent': protocol.PARENT}, sigma=.05)
+        pigdm = rt.native_adapter('pigdm', 'super_resolution')
+        schedule = protocol.cpu_pigdm_schedule()
+        with TemporaryDirectory() as temp, rt.native.dps_reference_scope(), \
+                patch.object(rt.parent, 'operator', tiny_operator), \
+                patch.object(rt, 'load_truth', return_value=truth), \
+                patch.object(pigdm, 'original_diffusion', return_value=schedule), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            root = Path(temp)
+            path = root / '00020.png'
+            Image.new('RGB', (8, 8)).save(path)
+            sha = rt.files.digest(path)
+
+            # 1) All three hosts pass run_pair + validate_pair on super_resolution.
+            for host in rt.HOSTS:
+                with self.subTest(host=host, mode='clean_sr_pair'):
+                    case = make_case('super_resolution', image=str(path), image_sha256=sha)
+                    cfg = config(host, 'super_resolution', [case])
+                    folder = a160.cell_path(root, f'{host}_super_resolution') / 'cases' / case['image_id']
+                    with patch.object(rt.a154.bridge, 'output_metrics', side_effect=metrics):
+                        row = a160.run_pair(folder, common, cfg, case, None, model, wave, {'uuid': 'CPU'}, None)
+                    self.assertEqual(row['arms']['BASE']['pairing'], row['arms']['OURS']['pairing'])
+                    if host == 'zaps':
+                        self.assertFalse(row['prefix_sync']['synced'])
+                    else:
+                        self.assertNotIn('prefix_sync', row)
+
+            # 2) Simulate CUDA atomicAdd float32 drift in ZAPS SR epochs 1-9 on the second arm.
+            original_snapshot = rt.clock.snapshot
+            def make_drifted_snapshot(delta):
+                calls = [0]
+                def drifted(zaps_obj, init_noise):
+                    calls[0] += 1
+                    if calls[0] == 2:
+                        with torch.no_grad():
+                            zaps_obj.zeta.add_(delta)
+                            zaps_obj.D.add_(delta)
+                    return original_snapshot(zaps_obj, init_noise)
+                return drifted
+
+            case_sr = make_case('super_resolution', image=str(path), image_sha256=sha)
+            cfg_sr = config('zaps', 'super_resolution', [case_sr])
+            folder_sync = a160.cell_path(root, 'zaps_super_resolution_sync') / 'cases' / case_sr['image_id']
+            with patch.object(rt.clock, 'snapshot', side_effect=make_drifted_snapshot(1e-5)), \
+                    patch.object(rt.a154.bridge, 'output_metrics', side_effect=metrics):
+                row_sync = a160.run_pair(folder_sync, common, cfg_sr, case_sr, None, model, wave, {'uuid': 'CPU'}, None)
+            self.assertEqual(row_sync['arms']['BASE']['pairing'], row_sync['arms']['OURS']['pairing'])
+            self.assertTrue(row_sync['prefix_sync']['synced'])
+            self.assertGreater(row_sync['prefix_sync']['zeta_max_abs'], 0.)
+            self.assertGreater(row_sync['prefix_sync']['D_max_abs'], 0.)
+
+            # 3) Excessive drift on ZAPS SR still hard-fails.
+            folder_bad = a160.cell_path(root, 'zaps_super_resolution_bad') / 'cases' / case_sr['image_id']
+            with patch.object(rt.clock, 'snapshot', side_effect=make_drifted_snapshot(0.2)), \
+                    patch.object(rt.a154.bridge, 'output_metrics', side_effect=metrics), \
+                    self.assertRaisesRegex(ValueError, 'prefix drift too large'):
+                a160.run_pair(folder_bad, common, cfg_sr, case_sr, None, model, wave, {'uuid': 'CPU'}, None)
+
+            # 4) Non-SR ZAPS tasks never sync and still reject any zeta/D mismatch.
+            case_blur = make_case('gaussian_deblur', image=str(path), image_sha256=sha)
+            cfg_blur = config('zaps', 'gaussian_deblur', [case_blur])
+            folder_blur = a160.cell_path(root, 'zaps_gaussian_deblur') / 'cases' / case_blur['image_id']
+            with patch.object(rt.clock, 'snapshot', side_effect=make_drifted_snapshot(1e-5)), \
+                    patch.object(rt.a154.bridge, 'output_metrics', side_effect=metrics), \
+                    self.assertRaisesRegex(ValueError, 'observation, initial state, or RNG differs'):
+                a160.run_pair(folder_blur, common, cfg_blur, case_blur, None, model, wave, {'uuid': 'CPU'}, None)
+
+    def test_compatible_prior_commit_resume_reuses_completed_zaps_cells_only(self):
+        model = TinyModel()
+        wave = OrthogonalDWT2D(wave='db4', level=1)
+        truth = torch.linspace(-.17, .13, 192).reshape(1, 3, 8, 8)
+        metrics = (dict(quality=dict(psnr=20., ssim=.5, lpips=.2), raw_mse=.02),
+                   dict(quality=dict(psnr=21., ssim=.6, lpips=.15), raw_mse=.018))
+        prior_code = protocol.COMPATIBLE_PRIOR_CODE[0]
+        common_prior = dict(experiment='A160', schema=2, code=prior_code, sigma=.05)
+        common_new = dict(common_prior, code=dict(commit='new-fix-commit', tree='new-fix-tree',
+                                                  native_parent=protocol.PARENT))
+        with TemporaryDirectory() as temp, patch.object(rt.parent, 'operator', tiny_operator), \
+                patch.object(rt, 'load_truth', return_value=truth), redirect_stdout(io.StringIO()):
+            root = Path(temp)
+            path = root / '00020.png'
+            Image.new('RGB', (8, 8)).save(path)
+            sha = rt.files.digest(path)
+            case_inp = make_case('inpainting', image=str(path), image_sha256=sha)
+            cfg_inp = config('zaps', 'inpainting', [case_inp])
+            configs = {'zaps_inpainting': (cfg_inp, None)}
+            a160.bind_json(root / 'resolved_config.json', common_prior)
+            a160.bind_json(a160.cell_path(root, 'zaps_inpainting') / 'resolved_config.json', cfg_inp)
+            folder_inp = a160.cell_path(root, 'zaps_inpainting') / 'cases' / case_inp['image_id']
+            with patch.object(rt.a154.bridge, 'output_metrics', side_effect=metrics):
+                a160.run_pair(folder_inp, common_prior, cfg_inp, case_inp, None, model, wave, {'uuid': 'CPU'}, None)
+
+            # Upgrading to the new commit reuses the completed zaps_inpainting pair without GPU work.
+            a160.validate_session(root, common_new, configs)
+            rows, pending, reused = a160.load_completed(root, common_new, configs, track_reused=True)
+            self.assertEqual(pending, {'zaps_inpainting': []})
+            self.assertEqual(len(rows['zaps_inpainting']), 1)
+            self.assertEqual(reused, {'zaps_inpainting': 1})
+            with patch.object(rt.panel.admission, 'check') as gpu_check, redirect_stdout(io.StringIO()) as out:
+                a160.execute(root, ('zaps',), 0, common_new, configs, {})
+                gpu_check.assert_not_called()
+            self.assertIn('Reused compatible prior-commit (56392d1f) pairs: 1 (zaps_inpainting=1).', out.getvalue())
+            self.assertEqual(a160.files.read(root / 'summary.json')['reused_prior_pairs'], {'zaps_inpainting': 1})
+
+            # Prior-commit zaps_super_resolution pairs are NOT accepted for reuse, and unknown commits fail.
+            case_sr = make_case('super_resolution', image=str(path), image_sha256=sha)
+            cfg_sr = config('zaps', 'super_resolution', [case_sr])
+            folder_sr = a160.cell_path(root, 'zaps_super_resolution') / 'cases' / case_sr['image_id']
+            with patch.object(rt.a154.bridge, 'output_metrics', side_effect=metrics):
+                a160.run_pair(folder_sr, common_prior, cfg_sr, case_sr, None, model, wave, {'uuid': 'CPU'}, None)
+            with self.assertRaisesRegex(ValueError, 'incompatible per-pair marker'):
+                a160.load_completed(root, common_new, {'zaps_super_resolution': (cfg_sr, None)})
+            with self.assertRaisesRegex(ValueError, 'root code, input, software or protocol changed'):
+                a160.validate_session(root, dict(common_new, sigma=.1), configs)
+
 
 if __name__ == '__main__':
     unittest.main()

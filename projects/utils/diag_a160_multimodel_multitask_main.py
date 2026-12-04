@@ -52,10 +52,19 @@ def existing_hosts(root):
     return present
 
 
+def compatible_commons(common):
+    variants = [common]
+    for prior in protocol.COMPATIBLE_PRIOR_CODE:
+        if prior != common.get('code'):
+            variants.append(dict(common, code=prior))
+    return variants
+
+
 def validate_session(root, common, configs):
     common_path = root / 'resolved_config.json'
     if common_path.exists():
-        files.require(files.read(common_path) == common, 'A160 root code, input, software or protocol changed')
+        files.require(files.read(common_path) in compatible_commons(common),
+                      'A160 root code, input, software or protocol changed')
     elif root.exists():
         files.require(all(path.name in ('.a160.lock', 'logs', 'resolved_config.json.tmp') for path in root.iterdir()),
                       'A160 output root has files without an A160 configuration')
@@ -104,6 +113,14 @@ def pair_id(common, cfg, case):
     return protocol.identity(dict(common=common, cell=cfg, case=case))
 
 
+def compatible_pair_ids(common, cfg, case):
+    ids = [pair_id(common, cfg, case)]
+    if cfg['host'] == 'zaps' and cfg['task'] != 'super_resolution':
+        for prior in compatible_commons(common)[1:]:
+            ids.append(pair_id(prior, cfg, case))
+    return tuple(ids)
+
+
 def pair_artifacts(case):
     return (*ARTIFACTS, *GALLERY) if case['image_id'] in protocol.REPRESENTATIVES else ARTIFACTS
 
@@ -122,6 +139,9 @@ def validate_pair(folder, row, cfg, case, expected):
     files.require(base['pairing'] == ours['pairing'] and base['pairing']['entry'] and
                   base['observation'] == ours['observation'] == row['observation'],
                   f'A160 observation, initial state, or RNG differs: {folder}')
+    if 'prefix_sync' in row:
+        files.require(cfg['host'] == 'zaps' and cfg['task'] == 'super_resolution',
+                      f'A160 unexpected prefix sync metadata: {folder}')
     for arm, record in row['arms'].items():
         rt.check_budget(cfg, record['counts'])
         rt.operation_ledger(cfg, arm, record['counts'])
@@ -141,12 +161,13 @@ def load_pair(folder, cfg, case, expected):
         return None
     marker = files.read(pointer)
     attempt = marker['attempt']
-    files.require(marker['identity'] == expected and attempt.startswith('attempt-') and
+    allowed = (expected,) if isinstance(expected, str) else tuple(expected)
+    files.require(marker['identity'] in allowed and attempt.startswith('attempt-') and
                   Path(attempt).name == attempt, f'A160 incompatible per-pair marker: {pointer}')
     run = folder / 'attempts' / attempt / 'run.json'
     row, ref = evidence.read_source(run)
     files.require(ref['sha256'] == marker['run_sha256'], f'A160 completed pair record changed: {run}')
-    validate_pair(run.parent, row, cfg, case, expected)
+    validate_pair(run.parent, row, cfg, case, marker['identity'])
     return row
 
 
@@ -245,7 +266,7 @@ def matrix_verdict(cells, names):
     return dict(verdict=verdict, categories=categories)
 
 
-def write_report(root, common, rows, *, error=None):
+def write_report(root, common, rows, *, error=None, reused=None):
     expected = len(protocol.IDS)
     paired = [record for name in protocol.CELL_NAMES for record in rows.get(name, ())]
     total = expected * len(protocol.CELL_NAMES)
@@ -262,6 +283,12 @@ def write_report(root, common, rows, *, error=None):
              'Physical Ht VJPs are included in Ht work and listed separately from denoiser VJP.',
              f'Validated totals BASE {totals["BASE"]}; OURS {totals["OURS"]}.',
              'Clocks include native reconstruction to CPU output; observation creation and metrics are separate.']
+    if reused:
+        report['reused_prior_pairs'] = reused
+        total_reused = sum(reused.values())
+        detail = ', '.join(f'{name}={count}' for name, count in reused.items())
+        commits = ','.join(item['commit'][:8] for item in protocol.COMPATIBLE_PRIOR_CODE)
+        lines.append(f'Reused compatible prior-commit ({commits}) pairs: {total_reused} ({detail}).')
     if error:
         report['error'] = error
         lines.append(f'Failure: {error}')
@@ -346,6 +373,7 @@ def run_pair(folder, common, cfg, case, kernel, model, wave, device, gpu):
         obs_sha = files.digest(obs_path)
         row['observation'] = dict(y=rt.evidence.tensor_id(y), mask=rt.masked_identity(mask), file_sha256=obs_sha)
         outputs = {}
+        prefix_anchor = {} if (host == 'zaps' and cfg['task'] == 'super_resolution') else None
         order = ARMS if int(case['image_id']) % 2 == 0 else ARMS[::-1]
         for arm in order:
             result = row['arms'][arm] = dict(status='running')
@@ -357,6 +385,9 @@ def run_pair(folder, common, cfg, case, kernel, model, wave, device, gpu):
                 observed = dict(y=rt.evidence.tensor_id(payload['y']),
                                 mask=rt.masked_identity(payload['mask']), file_sha256=obs_sha)
                 files.require(observed == row['observation'], 'A160 loaded observation values or mask changed')
+                if prefix_anchor is not None:
+                    return rt.reconstruct(cfg, case, arm, model, wave, payload['y'].to(model.device),
+                                          observed['mask'], kernel, counts, progress, prefix_anchor=prefix_anchor)
                 return rt.reconstruct(cfg, case, arm, model, wave, payload['y'].to(model.device),
                                       observed['mask'], kernel, counts, progress)
 
@@ -395,6 +426,8 @@ def run_pair(folder, common, cfg, case, kernel, model, wave, device, gpu):
                 result['counts'] = counts
                 files.write(persist, row)
             print(f'A160 {host}/{case["key"]}/{arm} {result["quality"]} {seconds:.2f}s', flush=True)
+        if prefix_anchor and 'sync' in prefix_anchor:
+            row['prefix_sync'] = prefix_anchor['sync']
         if case['image_id'] in protocol.REPRESENTATIVES:
             gallery(attempt, host, op, y, mask, truth, outputs)
         row.update(status='complete', artifacts={name: files.digest(attempt / name) for name in pair_artifacts(case)})
@@ -407,8 +440,8 @@ def run_pair(folder, common, cfg, case, kernel, model, wave, device, gpu):
         raise
 
 
-def load_completed(root, common, configs):
-    rows, pending = {}, {}
+def load_completed(root, common, configs, *, track_reused=False):
+    rows, pending, reused = {}, {}, {}
     for name, (cfg, _) in configs.items():
         rows[name], pending[name] = [], []
         folder = cell_path(root, name) / 'cases'
@@ -416,12 +449,15 @@ def load_completed(root, common, configs):
             files.require({path.name for path in folder.iterdir()} <= set(protocol.IDS),
                           f'A160 unknown case directory under {folder}')
         for case in cfg['cases']:
-            row = load_pair(folder / case['image_id'], cfg, case, pair_id(common, cfg, case))
+            current_id = pair_id(common, cfg, case)
+            row = load_pair(folder / case['image_id'], cfg, case, compatible_pair_ids(common, cfg, case))
             if row is None:
                 pending[name].append(case)
             else:
                 rows[name].append(paired_csv_row(cfg, row))
-    return rows, pending
+                if row['identity'] != current_id:
+                    reused[name] = reused.get(name, 0) + 1
+    return (rows, pending, reused) if track_reused else (rows, pending)
 
 
 def execute(root, hosts, gpu, common, configs, gate):
@@ -432,14 +468,19 @@ def execute(root, hosts, gpu, common, configs, gate):
     from utils.current_score_runtime_r2 import input_vjp_parameters
     from utils.historical_ffhq_runtime import precision
 
-    rows, pending = load_completed(root, common, configs)
-    bind_json(root / 'resolved_config.json', common)
+    rows, pending, reused = load_completed(root, common, configs, track_reused=True)
+    common_path = root / 'resolved_config.json'
+    if common_path.exists():
+        files.require(files.read(common_path) in compatible_commons(common),
+                      f'A160 incompatible persisted identity: {common_path}')
+    else:
+        files.write(common_path, common)
     for name, (cfg, _) in configs.items():
         bind_json(cell_path(root, name) / 'resolved_config.json', cfg)
     files.write(root / 'cpu_preflight.json', gate)
     active = [name for name in protocol.CELL_NAMES if name in pending and pending[name] and
               configs[name][0]['host'] in hosts]
-    current = write_report(root, common, rows)
+    current = write_report(root, common, rows, reused=reused)
     if not active:
         print('A160 requested hosts have no remaining pairs', flush=True)
         print(current, end='', flush=True)
@@ -465,9 +506,9 @@ def execute(root, hosts, gpu, common, configs, gate):
                             row = run_pair(folder, common, cfg, case, kernel, model, wave, device, gpu)
                             rows[name].append(paired_csv_row(cfg, row))
                             rows[name].sort(key=lambda item: item['image_id'])
-                            current = write_report(root, common, rows)
+                            current = write_report(root, common, rows, reused=reused)
     except BaseException as error:
-        print(write_report(root, common, rows, error=f'{stage}: {error!r}'), end='', flush=True)
+        print(write_report(root, common, rows, error=f'{stage}: {error!r}', reused=reused), end='', flush=True)
         raise
     print(current, end='', flush=True)
 
