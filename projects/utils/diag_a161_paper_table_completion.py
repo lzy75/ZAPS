@@ -1,0 +1,333 @@
+"""A161 stage runner. CPU preflight and explicitly selected production are separate."""
+import argparse
+import csv
+from datetime import datetime, timezone
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import shutil
+from statistics import mean
+import subprocess
+import sys
+import traceback
+
+PROJECTS = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(PROJECTS), str(PROJECTS.parent)]
+
+from utils import a161_imagenet as p0
+from utils import paper_clock_alignment as rules
+from utils.a54_session import exclusive
+
+DEFAULT_ROOT = Path('/data0/lzy/ZAPS-results/diag_a161_paper_table_completion')
+BASE = '2a5932525c5933547c374c81c928bffcf9de15f6'
+COSTS = ('forwards', 'forward_attempts', 'optimizer_backward_attempts', 'optimizer_backward_completed',
+         'input_vjp_attempts', 'input_jvp_attempts', 'physical_vjp_attempts', 'physical_vjp_completed',
+         'base_H_actions', 'base_adjoint_actions', 'physical_backend_forwards', 'dwt_analysis', 'dwt_synthesis')
+
+
+def git(*args):
+    return subprocess.check_output(['git', *args], cwd=PROJECTS.parent, text=True).strip()
+
+
+def code_identity():
+    commit = git('rev-parse', 'HEAD')
+    rules.require(git('merge-base', BASE, commit) == BASE and
+                  not git('status', '--porcelain', '--untracked-files=no'),
+                  'A161 requires a clean tracked checkout descended from A154')
+    return dict(commit=commit, tree=git('rev-parse', 'HEAD^{tree}'), baseline=BASE)
+
+
+def environment():
+    import torch
+    return dict(python=sys.version, torch=str(torch.__version__), platform=platform.platform(),
+                platform_node=platform.node(), torch_threads=torch.get_num_threads(),
+                cpu_threads=os.environ.get('OMP_NUM_THREADS'), cuda_build=torch.version.cuda)
+
+
+def time_utc():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def preflight_p0(args, root, gates):
+    import torch
+    from modules.diffusion_model import ImageNetDiffusionModel
+    from modules.main_single import load_image_as_tensor
+    rules.require(shutil.disk_usage(root).free >= 3*1024**3, 'Need at least 3 GiB free for P0 artifacts')
+    evidence, gates['a114_regression'] = p0.archived_regression()
+    rules.write(root/'gate.json', gates)
+    checkpoint = p0.file_id(args.checkpoint, evidence['checkpoint']['sha256'])
+    gates['checkpoint'] = checkpoint
+    cases = p0.image_cases(args.imagenet_dir, list(p0.TASKS), evidence)
+    gates['images'] = dict(status='passed', count=len(evidence['images']))
+    gates['model_library'] = p0.model_library(evidence)
+    gates['observations'] = {}
+    rules.write(root/'gate.json', gates)
+    gates['metrics'] = p0.metric_gate(load_image_as_tensor(cases[0]['image']))
+    for case in cases:
+        truth = load_image_as_tensor(case['image'])
+        rules.require(tuple(truth.shape)==(1,3,256,256) and truth.dtype==torch.float32,
+                      f'Image loader changed for {case["key"]}')
+        payload, obs, gate = p0.observation(case, truth)
+        path = root/'observations'/f'{case["key"]}.pt'
+        path.parent.mkdir(exist_ok=True)
+        torch.save(payload, path)
+        case['observation'] = dict(artifact=p0.file_id(path), **obs)
+        gates['observations'][case['key']] = gate
+        rules.write(root/'gate.json', gates)
+    cfg = dict(experiment='A161', stage='p0', status='frozen', sources=dict(
+        classification='实验方案; A114 historical references are GitHub archives',
+        evidence=gates['a114_regression']['source'], archived_run=evidence['parent_archive'],
+        historical_sr=evidence['sr_reference'], card_v2_sha256=evidence['card_v2_sha256']),
+        checkpoint=checkpoint, model_config=ImageNetDiffusionModel.MODEL_CONFIG,
+        model_library=gates['model_library'], diffusion=dict(steps=1000, schedule='linear',
+                                                            beta_start=1e-4, beta_end=.02),
+        code=code_identity(), cpu_environment=environment(), cases=cases,
+        grid=evidence['grid'], arms=list(p0.ARMS), samplers={task:p0.config(task) for task in p0.TASKS},
+        operators=p0.OPERATORS, sigma=.05, observation_domain='model-domain [-1,1] clean, unclipped additive noise',
+        noise_protocol='independent seeded FP32 CPU mask and noise; full RGB noise for inpainting by A102',
+        truth_protocol='A114 load_image_as_tensor RGB, verified 256x256 PNG, its same-size Lanczos path; used for fixed observation and offline evaluation',
+        clock_scope='synchronized network segment including construction of ZAPS and Adam, excluding operator construction, metrics and I/O',
+        budget=dict(forwards=7200, optimizer_backwards=240, score_input_vjp=0, score_input_jvp=0,
+                    method_equivalent_per_arm=dict(forwards=300, optimizer_backwards=10),
+                    archived_regression=dict(forwards=0, optimizer_backwards=0)))
+    rules.write(root/'resolved_config.json', cfg)
+
+
+def checked_observation(case):
+    import torch
+    reference = case['observation']
+    artifact = reference['artifact']
+    p0.file_id(artifact['path'], artifact['sha256'])
+    payload = torch.load(artifact['path'], map_location='cpu', weights_only=True)
+    rules.require(set(payload) == {'y','mean','mask','standard_noise'}, 'Observation payload schema differs')
+    for name, value in payload.items():
+        rules.require((p0.tensor_id(value) if value is not None else None) == reference[name],
+                      f'Frozen {case["key"]} {name} changed')
+    p0.file_id(case['image'], case['image_sha256'])
+    return payload
+
+
+def verify_outputs(row, cfg, case, folder):
+    rules.require(row['case'] == case and row['status'] == 'complete' and
+                  row['observation'] == case['observation'] and set(row['arms']) == set(p0.ARMS),
+                  f'Incomplete or mismatched case. Retained at {folder}')
+    grid = cfg['grid'][::-1]
+    sr = case['task'] == 'super_resolution'
+    p0.validate_counts(row['counts']['prefix'], 270, 9, grid, sr)
+    for arm in p0.ARMS:
+        p0.validate_counts(row['counts'][arm], 30, 1, grid, sr)
+        rules.require(all(math.isfinite(row['arms'][arm]['metrics'][k]) for k in p0.METRICS),
+                      f'Invalid stored metrics: {case["key"]}/{arm}')
+    for name, sha in row['artifacts'].items():
+        p0.file_id(folder/name, sha)
+
+
+def csv_file(path, rows):
+    if rows:
+        temporary = path.with_suffix('.tmp')
+        with temporary.open('w', newline='') as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+            writer.writeheader()
+            writer.writerows(rows)
+        temporary.replace(path)
+
+
+def qualify(pairs):
+    delta = {k:mean(row[k] for row in pairs) for k in p0.METRICS}
+    wins = sum(row['psnr'] > 0 for row in pairs)
+    return dict(mean_delta=delta, psnr_wins=wins, worst_psnr=min(pairs, key=lambda row:row['psnr']),
+                passes_joint_quality=len(pairs)==10 and wins>=7 and delta['psnr']>=.1 and
+                delta['ssim']>=0 and delta['lpips']<=0)
+
+
+def p0_report(root, cfg, rows, failed=None):
+    absolute, paired, groups = [], [], {}
+    for row in rows:
+        case = row['case']
+        identifiers = dict(task=case['task'], image_id=case['image_id'], image_sha256=case['image_sha256'],
+            observation_sha256=case['observation']['y']['sha256'], source='A161 same-cell',
+            execution_commit=cfg['code']['commit'], parent_archive=cfg['sources']['archived_run'])
+        for arm, val in row['arms'].items():
+            absolute.append(dict(**identifiers, arm=arm, **val['metrics'],
+                accepted_direction_steps=val['accepted_direction_steps'], metric_seconds=val['metric_seconds'],
+                method_seconds=val['method_equivalent_seconds'], suffix_seconds=val['suffix_seconds'],
+                device_uuid=row.get('device_uuid'), timing_status=row.get('timing_status')))
+        for cand, ref in p0.COMPARE:
+            a, b = row['arms'][cand]['metrics'], row['arms'][ref]['metrics']
+            paired.append(dict(**identifiers, candidate=cand, reference=ref,
+                               **{k:a[k]-b[k] for k in p0.METRICS}))
+    for task in p0.TASKS:
+        cases = [row for row in rows if row['case']['task']==task]
+        if cases:
+            groups[task] = dict(images=len(cases), table_ready=len(cases)==10,
+                means={arm:{k:mean(row['arms'][arm]['metrics'][k] for row in cases) for k in p0.METRICS}
+                       for arm in p0.ARMS},
+                comparisons=[dict(candidate=a, reference=b,
+                                  **qualify([row for row in paired if
+                                             (row['task'],row['candidate'],row['reference'])==(task,a,b)]))
+                             for a,b in p0.COMPARE])
+    csv_file(root/'absolute.csv', absolute)
+    csv_file(root/'paired.csv', paired)
+    cost = {k:sum(count.get(k,0) for row in rows for count in row['counts'].values()) for k in COSTS}
+    if len(rows)==20:
+        rules.require(cost['forwards']==cost['forward_attempts']==7200 and
+                      cost['optimizer_backward_attempts']==cost['optimizer_backward_completed']==240 and
+                      cost['input_vjp_attempts']==cost['input_jvp_attempts']==0, 'P0 total budget differs')
+    failed_cost = None if failed is None else dict(case=failed['case']['key'], counts={
+        k:sum(count.get(k,0) for count in failed.get('counts',{}).values()) for k in COSTS})
+    summary = dict(stage='p0', failed_case_attempted_counts=failed_cost, completed_cases=len(rows), planned_cases=20, groups=groups, counts=cost,
+                   measure_seconds=sum(a['metric_seconds'] for a in absolute), clock_scope=cfg['clock_scope'],
+                   cost_is_lower_bound_on_failure=len(rows)!=20)
+    rules.write(root/'summary.json', summary)
+    (root/'SUMMARY.txt').write_text(json.dumps(summary, ensure_ascii=False, indent=2)+'\n')
+    return summary
+
+
+def admitted(gpu, dataset):
+    import torch
+    from utils.diag_paper_clock_alignment import gpu_inventory, resource
+    visible = os.environ.get('CUDA_VISIBLE_DEVICES')
+    rules.require(visible and visible == gpu and ',' not in visible and
+                  torch.cuda.is_available() and torch.cuda.device_count()==1,
+                  'Expose exactly one explicitly assigned GPU via CUDA_VISIBLE_DEVICES')
+    uuid = rules.available_gpus(gpu_inventory(), visible, visible)[0]['uuid']
+    info = resource(uuid, dataset)
+    rules.require(info['admitted'] and torch.cuda.mem_get_info(0)[0]>=rules.MIN_FREE[dataset],
+                  f'GPU capacity or admission failed: {info}')
+    return dict(**info, torch_device=torch.cuda.get_device_name(0), **environment())
+
+
+def production_p0(args, root, cfg, gates):
+    import torch
+    from modules.diffusion_model import ImageNetDiffusionModel
+    from modules.main_single import load_image_as_tensor
+    from utils.a67_model_freeze import frozen_network
+    from utils.diag_a152_dps_depth_confirmation import gpu_samples, timing_status
+    from utils.historical_ffhq_runtime import precision
+
+    rules.require(cfg['model_config'] == ImageNetDiffusionModel.MODEL_CONFIG and
+                  cfg['model_library'] == p0.model_library(rules.read(p0.EVIDENCE)),
+                  'Model config or imported model library differs from CPU preflight')
+    device = admitted(args.gpu, 'imagenet')
+    gates['device'] = device
+    gpu_gates = gates.setdefault('target_operator_gates', {})
+    rows, todo = [], []
+    for case in cfg['cases']:
+        payload = checked_observation(case)
+        truth = load_image_as_tensor(case['image'])
+        with precision('LEGACY_IEEE'):
+            op = p0.operator(case, 'cuda:0', payload['mask'])
+            gate = p0.operator_gate(op, truth.to('cuda:0'))
+            err = p0.rel_error(op.H(truth.to('cuda:0')).cpu(), payload['mean'])
+        rules.require(err <= p0.TOL, f'CPU and target-H clean observations differ: {case["key"]}: {err}')
+        gpu_gates[case['key']] = dict(**gate, cpu_observation_relative_error=err)
+        rules.write(root/'gate.json', gates)
+        folder = root/'cases'/case['key']
+        if folder.exists():
+            row = rules.read(folder/'run.json')
+            verify_outputs(row, cfg, case, folder)
+            rows.append(row)
+        else:
+            todo.append(case)
+    for name in ('backbone','calibration'):
+        asset = gates['metrics'][name]
+        p0.file_id(asset['path'], asset['sha256'])
+    checkpoint = cfg['checkpoint']
+    p0.file_id(checkpoint['path'], checkpoint['sha256'])
+    if todo:
+        model = ImageNetDiffusionModel(ckpt_path=checkpoint['path'], device='cuda:0')
+        model.model.eval()
+        rules.require({p.dtype for p in model.model.parameters()}=={torch.float32} and
+                      not model.MODEL_CONFIG['use_fp16'], 'A114 ImageNet model must be FP32')
+        with frozen_network(model.model):
+            for case in todo:
+                folder = root/'cases'/case['key']
+                folder.mkdir(parents=True)
+                try:
+                    with gpu_samples(device['uuid']) as samples:
+                        row = p0.sample_case(case, folder, load_image_as_tensor(case['image']),
+                                             checked_observation(case), model, case['observation'])
+                    row.update(device_uuid=device['uuid'], device_environment=device,
+                               gpu_samples=samples, timing_status=timing_status(samples))
+                    rules.write(folder/'run.json', row)
+                    verify_outputs(row, cfg, case, folder)
+                except BaseException:
+                    file = folder/'run.json'
+                    row = rules.read(file) if file.exists() else dict(case=case)
+                    row.update(status='failed', cost_is_lower_bound=True, traceback=traceback.format_exc())
+                    rules.write(file, row)
+                    p0_report(root, cfg, rows, failed=row)
+                    raise
+                rows.append(row)
+                p0_report(root, cfg, rows)
+    return p0_report(root, cfg, rows)
+
+
+def parser():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('stage', choices=('p0',))
+    ap.add_argument('phase', choices=('preflight','run'))
+    ap.add_argument('--root', type=Path, required=True, help=f'Run directory under {DEFAULT_ROOT}')
+    ap.add_argument('--gpu')
+    ap.add_argument('--imagenet-dir', type=Path, default=p0.a114.DATA)
+    ap.add_argument('--checkpoint', type=Path, default=p0.a114.CHECKPOINT)
+    return ap
+
+
+def main():
+    args = parser().parse_args()
+    stage_dir = args.stage
+    parent = args.root.resolve()
+    root = parent/stage_dir
+    parent.mkdir(parents=True, exist_ok=True)
+    with exclusive(parent/f'{stage_dir}.lock'):
+        status = root/'status.json'
+        gatefile = root/'gate.json'
+        if args.phase=='preflight':
+            root.mkdir()
+            gates = dict(status='checking', stage=args.stage)
+        else:
+            gates = rules.read(gatefile)
+            previous = rules.read(status)
+            rules.require(gates.get('preflight')=='passed' and previous['status'] in ('preflight_passed','complete'),
+                          'Preflight or previous production failed. Preserve it and choose a new run ID.')
+        journal = dict(experiment='A161', stage=args.stage, phase=args.phase,
+                       started=time_utc(), status='running')
+        rules.write(status, journal)
+        try:
+            identity = code_identity()
+            print(f'A161 {args.stage.upper()} {args.phase.upper()} {root}', flush=True)
+            if args.phase=='preflight':
+                rules.write(root/'resolved_config.json', dict(experiment='A161', stage='p0', status='qualifying',
+                    code=identity, checkpoint=str(args.checkpoint.resolve()),
+                    imagenet_dir=str(args.imagenet_dir.resolve()), arms=list(p0.ARMS), operators=p0.OPERATORS))
+                preflight_p0(args, root, gates)
+            else:
+                cfg = rules.read(root/'resolved_config.json')
+                rules.require(cfg['code']==identity, 'Frozen executable identity changed')
+                if previous['status']=='complete':
+                    for case in cfg['cases']:
+                        folder = root/'cases'/case['key']
+                        verify_outputs(rules.read(folder/'run.json'), cfg, case, folder)
+                    print((root/'SUMMARY.txt').read_text(), end='')
+                else:
+                    production_p0(args, root, cfg, gates)
+            gates['status'] = 'passed'
+            gates[args.phase] = 'passed'
+            journal.update(status='preflight_passed' if args.phase=='preflight' else 'complete', finished=time_utc())
+        except BaseException as error:
+            gates.update(status='failed', error=repr(error))
+            journal.update(status='failed', error=repr(error), traceback=traceback.format_exc(), finished=time_utc())
+            if not (root/'SUMMARY.txt').exists():
+                (root/'SUMMARY.txt').write_text(f'A161 {args.stage}: {error}\n')
+            raise
+        finally:
+            rules.write(status, journal)
+            rules.write(gatefile, gates)
+    print('A161', journal['status'], root, flush=True)
+
+
+if __name__=='__main__':
+    main()
