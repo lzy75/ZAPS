@@ -516,13 +516,41 @@ class A160Tests(unittest.TestCase):
             self.assertEqual(blur_order, ['OURS', 'BASE'])
 
     def test_compatible_prior_commit_resume_reuses_completed_zaps_cells_only(self):
+        from modules.diffusion_model import FFHQDiffusionModel
+
         model = TinyModel()
         wave = OrthogonalDWT2D(wave='db4', level=1)
         truth = torch.linspace(-.17, .13, 192).reshape(1, 3, 8, 8)
         metrics = (dict(quality=dict(psnr=20., ssim=.5, lpips=.2), raw_mse=.02),
                    dict(quality=dict(psnr=21., ssim=.6, lpips=.15), raw_mse=.018))
-        prior_code = protocol.COMPATIBLE_PRIOR_CODE[0]
-        common_prior = dict(experiment='A160', schema=2, code=prior_code, sigma=.05)
+        prior_code = dict(
+            commit='56392d1fbc45384917d6e43d66eb5aabd0011d5b',
+            tree='234fe02d7007809a7f1f2a5828c37e77a74959c3',
+            native_parent=protocol.PARENT,
+        )
+        # Exact 14-key resolved_config.json schema written by 56392d1fbc45384917d6e43d66eb5aabd0011d5b.
+        common_prior = dict(
+            experiment='A160',
+            schema=2,
+            code=prior_code,
+            checkpoint=dict(path='/data0/ffhq_10m.pt', sha256='a' * 64),
+            model_config=FFHQDiffusionModel.MODEL_CONFIG,
+            reference=dict(resolved_config=dict(path='/a154/resolved_config.json', sha256='b' * 64),
+                           parent_code_record={}, compatible_parent_commits=[protocol.PARENT],
+                           summary=dict(path='/a154/summary.json', sha256='c' * 64)),
+            images={'00020': 'd' * 64},
+            sigma=.05,
+            size=256,
+            software=dict(python='3.10.14', platform='Linux-x86_64', packages={'torch': '2.1.0'},
+                          torch_threads=[8, 8], numerical_env={'MKL_THREADING_LAYER': 'GNU', 'OMP_NUM_THREADS': None},
+                          torch_build_sha256='e' * 64, guided_diffusion={'script_util.py': 'f' * 64},
+                          metrics_code_sha256='1' * 64, lpips_sha256={'alexnet_backbone': '2' * 64},
+                          effective_lpips_weights={'net.0.weight': '3' * 64}),
+            precision='LEGACY_IEEE',
+            arms=list(rt.ARMS),
+            method='original_noise_shrink_native_scalar_A118_physical_K1',
+            representatives=list(protocol.REPRESENTATIVES),
+        )
         common_new = dict(common_prior, code=dict(commit='new-fix-commit', tree='new-fix-tree',
                                                   native_parent=protocol.PARENT))
         with TemporaryDirectory() as temp, patch.object(rt.parent, 'operator', tiny_operator), \
@@ -542,6 +570,8 @@ class A160Tests(unittest.TestCase):
 
             # Upgrading to the new commit reuses the completed zaps_inpainting pair without GPU work.
             a160.validate_session(root, common_new, configs)
+            # Even if a future common adds an extra key, projection still matches the 56392d1f schema.
+            a160.validate_session(root, dict(common_new, extra_future_key='v2'), configs)
             rows, pending, reused = a160.load_completed(root, common_new, configs, track_reused=True)
             self.assertEqual(pending, {'zaps_inpainting': []})
             self.assertEqual(len(rows['zaps_inpainting']), 1)
@@ -555,7 +585,7 @@ class A160Tests(unittest.TestCase):
             self.assertEqual(summary_json['reused_prior_pairs'], {'zaps_inpainting': 1})
             self.assertIn('fixed BASE-first', summary_json['zaps_sr_arm_order'])
 
-            # Prior-commit zaps_super_resolution pairs are NOT accepted for reuse, and unknown commits fail.
+            # Prior-commit zaps_super_resolution pairs are NOT accepted for reuse.
             case_sr = make_case('super_resolution', image=str(path), image_sha256=sha)
             cfg_sr = config('zaps', 'super_resolution', [case_sr])
             folder_sr = a160.cell_path(root, 'zaps_super_resolution') / 'cases' / case_sr['image_id']
@@ -563,8 +593,13 @@ class A160Tests(unittest.TestCase):
                 a160.run_pair(folder_sr, common_prior, cfg_sr, case_sr, None, model, wave, {'uuid': 'CPU'}, None)
             with self.assertRaisesRegex(ValueError, 'incompatible per-pair marker'):
                 a160.load_completed(root, common_new, {'zaps_super_resolution': (cfg_sr, None)})
-            with self.assertRaisesRegex(ValueError, 'root code, input, software or protocol changed'):
+
+            # Mismatches report the exact differing key path(s) in the error message.
+            with self.assertRaisesRegex(ValueError, r'root code, input, software or protocol changed.*sigma'):
                 a160.validate_session(root, dict(common_new, sigma=.1), configs)
+            changed_sw = dict(common_new, software=dict(common_new['software'], torch_threads=[4, 4]))
+            with self.assertRaisesRegex(ValueError, r'software\.torch_threads'):
+                a160.validate_session(root, changed_sw, configs)
 
 
 if __name__ == '__main__':

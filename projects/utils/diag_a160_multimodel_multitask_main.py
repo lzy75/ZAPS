@@ -52,19 +52,58 @@ def existing_hosts(root):
     return present
 
 
+PRIOR_COMMON_KEYS = (
+    'experiment', 'schema', 'code', 'checkpoint', 'model_config', 'reference', 'images',
+    'sigma', 'size', 'software', 'precision', 'arms', 'method', 'representatives',
+)
+
+
 def compatible_commons(common):
     variants = [common]
     for prior in protocol.COMPATIBLE_PRIOR_CODE:
         if prior != common.get('code'):
-            variants.append(dict(common, code=prior))
+            projected = {key: value for key, value in common.items() if key in PRIOR_COMMON_KEYS}
+            projected['code'] = dict(prior)
+            variants.append(projected)
     return variants
+
+
+def dict_diffs(persisted, expected, prefix=''):
+    if type(persisted) is not type(expected):
+        return [f'{prefix or "<root>"}: type {type(persisted).__name__} != {type(expected).__name__}']
+    if isinstance(persisted, dict):
+        diffs = []
+        for key in sorted(set(persisted) | set(expected)):
+            path = f'{prefix}.{key}' if prefix else str(key)
+            if key not in persisted:
+                diffs.append(f'{path}: missing in persisted')
+            elif key not in expected:
+                diffs.append(f'{path}: unexpected in persisted')
+            elif persisted[key] != expected[key]:
+                diffs.extend(dict_diffs(persisted[key], expected[key], path))
+        return diffs
+    if persisted != expected:
+        return [f'{prefix or "<root>"}: persisted={persisted!r} != expected={expected!r}']
+    return []
+
+
+def common_mismatch_detail(persisted, candidates):
+    target = next((item for item in candidates if isinstance(persisted, dict) and
+                   persisted.get('code') == item.get('code')), candidates[0])
+    diffs = dict_diffs(persisted, target)
+    shown = '; '.join(diffs[:8])
+    if len(diffs) > 8:
+        shown += f'; ... (+{len(diffs) - 8} more)'
+    return shown
 
 
 def validate_session(root, common, configs):
     common_path = root / 'resolved_config.json'
     if common_path.exists():
-        files.require(files.read(common_path) in compatible_commons(common),
-                      'A160 root code, input, software or protocol changed')
+        persisted = files.read(common_path)
+        candidates = compatible_commons(common)
+        files.require(persisted in candidates,
+                      f'A160 root code, input, software or protocol changed ({common_mismatch_detail(persisted, candidates)})')
     elif root.exists():
         files.require(all(path.name in ('.a160.lock', 'logs', 'resolved_config.json.tmp') for path in root.iterdir()),
                       'A160 output root has files without an A160 configuration')
@@ -476,8 +515,10 @@ def execute(root, hosts, gpu, common, configs, gate):
     rows, pending, reused = load_completed(root, common, configs, track_reused=True)
     common_path = root / 'resolved_config.json'
     if common_path.exists():
-        files.require(files.read(common_path) in compatible_commons(common),
-                      f'A160 incompatible persisted identity: {common_path}')
+        persisted = files.read(common_path)
+        candidates = compatible_commons(common)
+        files.require(persisted in candidates,
+                      f'A160 incompatible persisted identity: {common_path} ({common_mismatch_detail(persisted, candidates)})')
     else:
         files.write(common_path, common)
     for name, (cfg, _) in configs.items():
