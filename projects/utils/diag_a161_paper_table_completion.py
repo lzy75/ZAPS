@@ -261,17 +261,20 @@ def production_p0(args, root, cfg, gates, execution):
             gate = p0.operator_gate(op, truth.to('cuda:0'))
             err = p0.rel_error(op.H(truth.to('cuda:0')).cpu(), payload['mean'])
         rules.require(err <= p0.TOL, f'CPU and target-H clean observations differ: {case["key"]}: {err}')
-        gpu_gates[case['key']] = dict(**gate, cpu_observation_relative_error=err)
+        target_gate = gpu_gates[case['key']] = dict(**gate, cpu_observation_relative_error=err)
         try:
             if case['task'] == 'super_resolution':
-                repeat = gpu_gates[case['key']]['sr_repeat'] = {}
+                repeat = target_gate['sr_repeat'] = {}
                 residual = (payload['y'] - payload['mean']).to('cuda:0')
                 with precision('LEGACY_IEEE'):
                     p0.sr_repeat_adjoint_gate(op, residual, repeat)
+        except BaseException:
+            target_gate.update(status='failed', exact_adjoint_status=gate['status'])
+            raise
         finally:
             rules.write(root/'gate.json', gates)
             if case['task'] == 'super_resolution':
-                print('A161 P0 SR TARGET ADJOINT', case['key'], gpu_gates[case['key']]['sr_repeat'], flush=True)
+                print('A161 P0 SR TARGET ADJOINT', case['key'], target_gate['sr_repeat'], flush=True)
         folder = root/'cases'/case['key']
         if folder.exists():
             execution['operation'] = 'verify_saved_case'
