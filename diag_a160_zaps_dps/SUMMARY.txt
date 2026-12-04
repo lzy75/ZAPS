@@ -1,0 +1,95 @@
+A160 partial | validated pairs 80/120
+commit=5955862c1ee4fc1f29c26bf44a0c98bdbcab90c6 parent=be7018e24b2d84c067506b91f7159c82f2bda109
+FFHQ 00020–00029, sigma=0.05 in model coordinates; delta=OURS−BASE.
+PSNR/SSIM higher is better; LPIPS lower is better. Reported F/VJP count denoiser work.
+Operator counts below are logical calls. Ht includes the native ZAPS SR mapping or PiGDM solve as applicable.
+Physical Ht VJPs are included in Ht work and listed separately from denoiser VJP.
+Validated totals BASE {'F': 52000, 'VJP': 40000, 'optimizer_B': 400}; OURS {'F': 52000, 'VJP': 40000, 'optimizer_B': 400}.
+Clocks include native reconstruction to CPU output; observation creation and metrics are separate.
+Order note: zaps_super_resolution runs fixed BASE-first so native BASE is never overwritten (wall-clock ratio reflects fixed order); other 11 cells alternate by image parity.
+all_12_cells | incomplete | negative=0, uncertain=1, positive=7, incomplete=4
+blur_6_cells | incomplete | negative=0, uncertain=0, positive=4, incomplete=2
+zaps_gaussian_deblur | complete 10/10
+  Quality verdict positive
+  PSNR BASE=24.884893 OURS=26.426357 Δ=+1.541464 wins=10/10 (100%), ties=0, worst=00023 (+0.205954)
+  SSIM BASE=0.722703 OURS=0.796914 Δ=+0.074211 wins=10/10 (100%), ties=0, worst=00025 (+0.012165)
+  LPIPS BASE=0.224121 OURS=0.195877 Δ=-0.028243 wins=5/10 (50%), ties=0, worst=00024 (+0.027273)
+  Wall BASE=17.416s OURS=18.170s pair median OURS/BASE=1.0414x, arm means ratio=1.0432x, no other GPU PID sampled=10/10, GPU=GPU-e21d8c3c-cde6-c10f-878d-b20a4ded1742
+  Per image BASE 300F/0VJP/10B, OURS 300F/0VJP/10B
+  BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP base=3100/3000/3000/3000/0, extra=0/0/0/0/0 (selector H=0, K1 H=0)
+  OURS cell H/Ht/DWT analysis/DWT synthesis/physical VJP base=3100/3000/3000/3000/0, extra=1500/300/600/300/0 (selector H=600, K1 H=900)
+  OURS−BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP=1500/300/600/300/0
+zaps_motion_deblur | complete 10/10
+  Quality verdict positive
+  PSNR BASE=20.040927 OURS=23.574487 Δ=+3.533560 wins=10/10 (100%), ties=0, worst=00025 (+1.505536)
+  SSIM BASE=0.478000 OURS=0.695403 Δ=+0.217403 wins=10/10 (100%), ties=0, worst=00025 (+0.101762)
+  LPIPS BASE=0.453881 OURS=0.236422 Δ=-0.217459 wins=10/10 (100%), ties=0, worst=00025 (-0.088028)
+  Wall BASE=18.416s OURS=19.331s pair median OURS/BASE=1.0555x, arm means ratio=1.0497x, no other GPU PID sampled=6/10, GPU=GPU-e21d8c3c-cde6-c10f-878d-b20a4ded1742
+  Per image BASE 300F/0VJP/10B, OURS 300F/0VJP/10B
+  BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP base=3100/3000/3000/3000/0, extra=0/0/0/0/0 (selector H=0, K1 H=0)
+  OURS cell H/Ht/DWT analysis/DWT synthesis/physical VJP base=3100/3000/3000/3000/0, extra=1500/300/600/300/0 (selector H=600, K1 H=900)
+  OURS−BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP=1500/300/600/300/0
+zaps_inpainting | complete 10/10
+  Quality verdict positive
+  PSNR BASE=27.326439 OURS=27.786292 Δ=+0.459852 wins=9/10 (90%), ties=0, worst=00022 (-0.000924)
+  SSIM BASE=0.833312 OURS=0.853688 Δ=+0.020376 wins=10/10 (100%), ties=0, worst=00023 (+0.009959)
+  LPIPS BASE=0.108267 OURS=0.090335 Δ=-0.017932 wins=9/10 (90%), ties=0, worst=00025 (+0.000201)
+  Wall BASE=19.679s OURS=20.349s pair median OURS/BASE=1.0383x, arm means ratio=1.0341x, no other GPU PID sampled=0/10, GPU=GPU-e21d8c3c-cde6-c10f-878d-b20a4ded1742
+  Per image BASE 300F/0VJP/10B, OURS 300F/0VJP/10B
+  BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP base=3100/3000/3000/3000/0, extra=0/0/0/0/0 (selector H=0, K1 H=0)
+  OURS cell H/Ht/DWT analysis/DWT synthesis/physical VJP base=3100/3000/3000/3000/0, extra=1490/300/600/290/0 (selector H=600, K1 H=890)
+  OURS−BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP=1490/300/600/290/0
+zaps_super_resolution | complete 10/10
+  Quality verdict uncertain
+  PSNR BASE=27.488583 OURS=27.553095 Δ=+0.064512 wins=7/10 (70%), ties=0, worst=00026 (-0.076285)
+  SSIM BASE=0.817794 OURS=0.827768 Δ=+0.009974 wins=8/10 (80%), ties=0, worst=00027 (-0.001617)
+  LPIPS BASE=0.162365 OURS=0.149329 Δ=-0.013036 wins=8/10 (80%), ties=0, worst=00022 (+0.009905)
+  Wall BASE=21.339s OURS=21.492s pair median OURS/BASE=1.0164x, arm means ratio=1.0072x, no other GPU PID sampled=0/10, GPU=GPU-e21d8c3c-cde6-c10f-878d-b20a4ded1742
+  Per image BASE 300F/0VJP/10B, OURS 300F/0VJP/10B
+  BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP base=3100/3000/3000/3000/0, extra=0/0/0/0/0 (selector H=0, K1 H=0)
+  OURS cell H/Ht/DWT analysis/DWT synthesis/physical VJP base=3100/3000/3000/3000/0, extra=1490/300/600/290/300 (selector H=600, K1 H=890)
+  OURS−BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP=1490/300/600/290/300
+pigdm_gaussian_deblur | pending 0/10
+pigdm_motion_deblur | pending 0/10
+pigdm_inpainting | pending 0/10
+pigdm_super_resolution | pending 0/10
+dps_gaussian_deblur | complete 10/10
+  Quality verdict positive
+  PSNR BASE=25.032779 OURS=26.831905 Δ=+1.799126 wins=10/10 (100%), ties=0, worst=00024 (+1.294965)
+  SSIM BASE=0.730900 OURS=0.806149 Δ=+0.075249 wins=10/10 (100%), ties=0, worst=00029 (+0.035452)
+  LPIPS BASE=0.160116 OURS=0.112139 Δ=-0.047977 wins=10/10 (100%), ties=0, worst=00029 (-0.011896)
+  Wall BASE=122.610s OURS=127.944s pair median OURS/BASE=1.0410x, arm means ratio=1.0435x, no other GPU PID sampled=0/10, GPU=GPU-e21d8c3c-cde6-c10f-878d-b20a4ded1742
+  Per image BASE 1000F/1000VJP/0B, OURS 1000F/1000VJP/0B
+  BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP base=10000/0/0/0/0, extra=0/0/0/0/0 (selector H=0, K1 H=0)
+  OURS cell H/Ht/DWT analysis/DWT synthesis/physical VJP base=10000/0/0/0/0, extra=33000/1000/2000/1000/0 (selector H=30000, K1 H=3000)
+  OURS−BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP=33000/1000/2000/1000/0
+dps_motion_deblur | complete 10/10
+  Quality verdict positive
+  PSNR BASE=22.570098 OURS=26.250444 Δ=+3.680347 wins=10/10 (100%), ties=0, worst=00028 (+3.201970)
+  SSIM BASE=0.628917 OURS=0.777732 Δ=+0.148815 wins=10/10 (100%), ties=0, worst=00029 (+0.073900)
+  LPIPS BASE=0.209520 OURS=0.125273 Δ=-0.084247 wins=10/10 (100%), ties=0, worst=00029 (-0.028980)
+  Wall BASE=121.244s OURS=130.422s pair median OURS/BASE=1.0829x, arm means ratio=1.0757x, no other GPU PID sampled=0/10, GPU=GPU-e21d8c3c-cde6-c10f-878d-b20a4ded1742
+  Per image BASE 1000F/1000VJP/0B, OURS 1000F/1000VJP/0B
+  BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP base=10000/0/0/0/0, extra=0/0/0/0/0 (selector H=0, K1 H=0)
+  OURS cell H/Ht/DWT analysis/DWT synthesis/physical VJP base=10000/0/0/0/0, extra=33000/1000/2000/1000/0 (selector H=30000, K1 H=3000)
+  OURS−BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP=33000/1000/2000/1000/0
+dps_inpainting | complete 10/10
+  Quality verdict positive
+  PSNR BASE=28.117395 OURS=29.785648 Δ=+1.668253 wins=10/10 (100%), ties=0, worst=00026 (+0.461383)
+  SSIM BASE=0.825073 OURS=0.874762 Δ=+0.049689 wins=10/10 (100%), ties=0, worst=00029 (+0.002380)
+  LPIPS BASE=0.143091 OURS=0.045114 Δ=-0.097977 wins=10/10 (100%), ties=0, worst=00029 (-0.031498)
+  Wall BASE=121.967s OURS=125.063s pair median OURS/BASE=1.0303x, arm means ratio=1.0254x, no other GPU PID sampled=0/10, GPU=GPU-e21d8c3c-cde6-c10f-878d-b20a4ded1742
+  Per image BASE 1000F/1000VJP/0B, OURS 1000F/1000VJP/0B
+  BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP base=10000/0/0/0/0, extra=0/0/0/0/0 (selector H=0, K1 H=0)
+  OURS cell H/Ht/DWT analysis/DWT synthesis/physical VJP base=10000/0/0/0/0, extra=33000/1000/2000/1000/0 (selector H=30000, K1 H=3000)
+  OURS−BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP=33000/1000/2000/1000/0
+dps_super_resolution | complete 10/10
+  Quality verdict positive
+  PSNR BASE=24.075601 OURS=26.422488 Δ=+2.346887 wins=10/10 (100%), ties=0, worst=00024 (+1.515485)
+  SSIM BASE=0.685585 OURS=0.790943 Δ=+0.105357 wins=10/10 (100%), ties=0, worst=00029 (+0.028547)
+  LPIPS BASE=0.208118 OURS=0.104686 Δ=-0.103432 wins=10/10 (100%), ties=0, worst=00029 (-0.003929)
+  Wall BASE=123.416s OURS=126.195s pair median OURS/BASE=1.0237x, arm means ratio=1.0225x, no other GPU PID sampled=0/10, GPU=GPU-e21d8c3c-cde6-c10f-878d-b20a4ded1742
+  Per image BASE 1000F/1000VJP/0B, OURS 1000F/1000VJP/0B
+  BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP base=10000/0/0/0/0, extra=0/0/0/0/0 (selector H=0, K1 H=0)
+  OURS cell H/Ht/DWT analysis/DWT synthesis/physical VJP base=10000/0/0/0/0, extra=32994/1000/2000/994/1000 (selector H=30000, K1 H=2994)
+  OURS−BASE cell H/Ht/DWT analysis/DWT synthesis/physical VJP=32994/1000/2000/994/1000
