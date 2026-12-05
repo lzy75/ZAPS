@@ -1,0 +1,270 @@
+{
+  "stage": "p0",
+  "status": "complete",
+  "completed_cases": 20,
+  "planned_cases": 20,
+  "groups": {
+    "inpainting": {
+      "images": 10,
+      "table_ready": true,
+      "means": {
+        "ZAPS_SUFFIX": {
+          "psnr": 20.512128510458794,
+          "ssim": 0.6027834862470627,
+          "lpips": 0.29995677769184115,
+          "raw_mse": 0.05070329529200871
+        },
+        "CLOSED_SCALAR_SUFFIX": {
+          "psnr": 21.028958936616903,
+          "ssim": 0.648383554816246,
+          "lpips": 0.30675339996814727,
+          "raw_mse": 0.04255717651751805
+        },
+        "CLOSED_DIAG_SUFFIX": {
+          "psnr": 21.029423550903445,
+          "ssim": 0.6484041064977646,
+          "lpips": 0.3067287907004356,
+          "raw_mse": 0.042554085641628124
+        }
+      },
+      "comparisons": [
+        {
+          "candidate": "CLOSED_SCALAR_SUFFIX",
+          "reference": "ZAPS_SUFFIX",
+          "mean_delta": {
+            "psnr": 0.5168304261581087,
+            "ssim": 0.04560006856918335,
+            "lpips": 0.006796622276306152,
+            "raw_mse": -0.008146118774490662
+          },
+          "psnr_wins": 7,
+          "worst_psnr": {
+            "task": "inpainting",
+            "image_id": "00007",
+            "image_sha256": "8e6596ea919c2b8fdc3bc3f432da3e391f433c8d072aee5a2b371df313d3d046",
+            "observation_sha256": "ee4c956097b228313220775dfabfb9a25bc346d91ebe162c0a294c9cdc43cae2",
+            "source": "A161 same-cell",
+            "execution_commit": "e87e714d248b6ecb9594c745416c5fe967f31570",
+            "parent_archive": "3ddd77f04d01622b58ef409702f9abd7ba50bfcf",
+            "candidate": "CLOSED_SCALAR_SUFFIX",
+            "reference": "ZAPS_SUFFIX",
+            "psnr": -1.0131464329015003,
+            "ssim": -0.045671701431274414,
+            "lpips": 0.12051835656166077,
+            "raw_mse": 0.007772788488482913
+          },
+          "passes_joint_quality": false
+        },
+        {
+          "candidate": "CLOSED_DIAG_SUFFIX",
+          "reference": "CLOSED_SCALAR_SUFFIX",
+          "mean_delta": {
+            "psnr": 0.0004646142865411207,
+            "ssim": 2.0551681518554688e-05,
+            "lpips": -2.4609267711639404e-05,
+            "raw_mse": -3.0908758899250362e-06
+          },
+          "psnr_wins": 10,
+          "worst_psnr": {
+            "task": "inpainting",
+            "image_id": "00006",
+            "image_sha256": "29ca68dcf9328111f01cf89bcc3474726c327b46408e87196ac140044c80f831",
+            "observation_sha256": "bf7032fc5d98add35754a805c277e526e48595930a8569507036846081c5eb66",
+            "source": "A161 same-cell",
+            "execution_commit": "e87e714d248b6ecb9594c745416c5fe967f31570",
+            "parent_archive": "3ddd77f04d01622b58ef409702f9abd7ba50bfcf",
+            "candidate": "CLOSED_DIAG_SUFFIX",
+            "reference": "CLOSED_SCALAR_SUFFIX",
+            "psnr": 0.00013000577983746098,
+            "ssim": 1.150369644165039e-05,
+            "lpips": -1.8715858459472656e-05,
+            "raw_mse": -3.5046496976720576e-06
+          },
+          "passes_joint_quality": false
+        },
+        {
+          "candidate": "CLOSED_DIAG_SUFFIX",
+          "reference": "ZAPS_SUFFIX",
+          "mean_delta": {
+            "psnr": 0.5172950404446498,
+            "ssim": 0.045620620250701904,
+            "lpips": 0.006772013008594513,
+            "raw_mse": -0.008149209650380587
+          },
+          "psnr_wins": 7,
+          "worst_psnr": {
+            "task": "inpainting",
+            "image_id": "00007",
+            "image_sha256": "8e6596ea919c2b8fdc3bc3f432da3e391f433c8d072aee5a2b371df313d3d046",
+            "observation_sha256": "ee4c956097b228313220775dfabfb9a25bc346d91ebe162c0a294c9cdc43cae2",
+            "source": "A161 same-cell",
+            "execution_commit": "e87e714d248b6ecb9594c745416c5fe967f31570",
+            "parent_archive": "3ddd77f04d01622b58ef409702f9abd7ba50bfcf",
+            "candidate": "CLOSED_DIAG_SUFFIX",
+            "reference": "ZAPS_SUFFIX",
+            "psnr": -1.0125132721228702,
+            "ssim": -0.045607030391693115,
+            "lpips": 0.12045261263847351,
+            "raw_mse": 0.007767586720881851
+          },
+          "passes_joint_quality": false
+        }
+      ]
+    },
+    "super_resolution": {
+      "images": 10,
+      "table_ready": true,
+      "means": {
+        "ZAPS_SUFFIX": {
+          "psnr": 19.449583602395577,
+          "ssim": 0.446525539457798,
+          "lpips": 0.4854274496436119,
+          "raw_mse": 0.06187460959572911
+        },
+        "CLOSED_SCALAR_SUFFIX": {
+          "psnr": 22.924710584483456,
+          "ssim": 0.6335010528564453,
+          "lpips": 0.44489415884017947,
+          "raw_mse": 0.03623888998891424
+        },
+        "CLOSED_DIAG_SUFFIX": {
+          "psnr": 22.440111602823045,
+          "ssim": 0.588306850194931,
+          "lpips": 0.4563591808080673,
+          "raw_mse": 0.03874564717432131
+        }
+      },
+      "comparisons": [
+        {
+          "candidate": "CLOSED_SCALAR_SUFFIX",
+          "reference": "ZAPS_SUFFIX",
+          "mean_delta": {
+            "psnr": 3.475126982087879,
+            "ssim": 0.18697551339864732,
+            "lpips": -0.040533290803432466,
+            "raw_mse": -0.025635719606814867
+          },
+          "psnr_wins": 10,
+          "worst_psnr": {
+            "task": "super_resolution",
+            "image_id": "00005",
+            "image_sha256": "64dfd92b40893937b8165e222f41e1737a4b6e65838c4504051d384eda3b2538",
+            "observation_sha256": "31147345dccaec6a0a6bb7722f2d727d3d09393d3da4743171ce0f518a1f0100",
+            "source": "A161 same-cell",
+            "execution_commit": "e87e714d248b6ecb9594c745416c5fe967f31570",
+            "parent_archive": "3ddd77f04d01622b58ef409702f9abd7ba50bfcf",
+            "candidate": "CLOSED_SCALAR_SUFFIX",
+            "reference": "ZAPS_SUFFIX",
+            "psnr": 0.487107738015494,
+            "ssim": 0.09557946026325226,
+            "lpips": -0.06579232215881348,
+            "raw_mse": -0.02086003545348536
+          },
+          "passes_joint_quality": true
+        },
+        {
+          "candidate": "CLOSED_DIAG_SUFFIX",
+          "reference": "CLOSED_SCALAR_SUFFIX",
+          "mean_delta": {
+            "psnr": -0.48459898166041226,
+            "ssim": -0.045194202661514284,
+            "lpips": 0.011465021967887878,
+            "raw_mse": 0.0025067571854070704
+          },
+          "psnr_wins": 1,
+          "worst_psnr": {
+            "task": "super_resolution",
+            "image_id": "00004",
+            "image_sha256": "07bef7b7c9af48fbb5cdfd23766b62e05f1537aeecefee49597be50faddb861c",
+            "observation_sha256": "41d2640b2331614c9dbc5544d8f80fe492acce2d8a2d0769f0d5ca4f5cad78c6",
+            "source": "A161 same-cell",
+            "execution_commit": "e87e714d248b6ecb9594c745416c5fe967f31570",
+            "parent_archive": "3ddd77f04d01622b58ef409702f9abd7ba50bfcf",
+            "candidate": "CLOSED_DIAG_SUFFIX",
+            "reference": "CLOSED_SCALAR_SUFFIX",
+            "psnr": -1.3600217608388938,
+            "ssim": -0.10090768337249756,
+            "lpips": 0.09050300717353821,
+            "raw_mse": 0.002251982654508971
+          },
+          "passes_joint_quality": false
+        },
+        {
+          "candidate": "CLOSED_DIAG_SUFFIX",
+          "reference": "ZAPS_SUFFIX",
+          "mean_delta": {
+            "psnr": 2.990528000427467,
+            "ssim": 0.14178131073713302,
+            "lpips": -0.029068268835544586,
+            "raw_mse": -0.023128962421407797
+          },
+          "psnr_wins": 10,
+          "worst_psnr": {
+            "task": "super_resolution",
+            "image_id": "00005",
+            "image_sha256": "64dfd92b40893937b8165e222f41e1737a4b6e65838c4504051d384eda3b2538",
+            "observation_sha256": "31147345dccaec6a0a6bb7722f2d727d3d09393d3da4743171ce0f518a1f0100",
+            "source": "A161 same-cell",
+            "execution_commit": "e87e714d248b6ecb9594c745416c5fe967f31570",
+            "parent_archive": "3ddd77f04d01622b58ef409702f9abd7ba50bfcf",
+            "candidate": "CLOSED_DIAG_SUFFIX",
+            "reference": "ZAPS_SUFFIX",
+            "psnr": 0.4006357060297532,
+            "ssim": 0.08790679275989532,
+            "lpips": -0.0553860068321228,
+            "raw_mse": -0.017300346294007896
+          },
+          "passes_joint_quality": true
+        }
+      ]
+    }
+  },
+  "counts": {
+    "forwards": 7200,
+    "forward_attempts": 7200,
+    "optimizer_backward_attempts": 240,
+    "optimizer_backward_completed": 240,
+    "input_vjp_attempts": 0,
+    "input_jvp_attempts": 0,
+    "physical_vjp_attempts": 3900,
+    "physical_vjp_completed": 3900,
+    "base_H_actions": 15500,
+    "base_adjoint_actions": 7800,
+    "physical_backend_forwards": 13180,
+    "dwt_analysis": 8400,
+    "dwt_synthesis": 8960
+  },
+  "measure_seconds": 26.673015974462032,
+  "clock_scope": "synchronized network segment including construction of ZAPS and Adam, excluding operator construction, metrics and I/O",
+  "phase": "run",
+  "finished": "2026-12-04T13:41:07.555115+00:00",
+  "error": null,
+  "failed_operation": null,
+  "failed_case": null,
+  "failed_case_attempted_counts": null,
+  "cumulative_attempt_counts": {
+    "forwards": 7200,
+    "forward_attempts": 7200,
+    "optimizer_backward_attempts": 240,
+    "optimizer_backward_completed": 240,
+    "input_vjp_attempts": 0,
+    "input_jvp_attempts": 0,
+    "physical_vjp_attempts": 3900,
+    "physical_vjp_completed": 3900,
+    "base_H_actions": 15500,
+    "base_adjoint_actions": 7800,
+    "physical_backend_forwards": 13180,
+    "dwt_analysis": 8400,
+    "dwt_synthesis": 8960
+  },
+  "target_sr_repeat_validation_counts": {
+    "denoiser_forwards": 0,
+    "optimizer_backwards": 0,
+    "score_input_vjp": 0,
+    "score_input_jvp": 0,
+    "physical_backend_forwards": 40,
+    "physical_vjp_attempts": 40,
+    "physical_vjp_completed": 40
+  },
+  "cost_is_lower_bound_on_failure": false
+}
