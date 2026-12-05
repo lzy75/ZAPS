@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import signal
 import sys
+from tempfile import TemporaryDirectory
 from time import perf_counter
 import traceback
 from unittest.mock import patch
@@ -174,6 +175,20 @@ def target_gate(case, truth, payload, report):
         report['seconds'] = perf_counter() - start
 
 
+def save_representative(root, outputs):
+    from PIL import Image
+    from utils.metrics import _to_uint8_numpy
+
+    destination = root/'representative'
+    with TemporaryDirectory(dir=root, prefix='.representative-') as staging:
+        images = Path(staging)/'images'
+        images.mkdir()
+        for arm in depth.ARMS:
+            Image.fromarray(_to_uint8_numpy(outputs[arm])).save(images/f'00000_{arm}.png')
+        images.rename(destination)
+    return {path.name:rules.digest(path) for path in sorted(destination.iterdir())}
+
+
 def sample_case(case, folder, truth, payload, model, row, state, replay, parent):
     """Spend one prefix, then each suffix once. Gate 00000 before deeper suffixes."""
     import torch
@@ -189,6 +204,7 @@ def sample_case(case, folder, truth, payload, model, row, state, replay, parent)
     pairing = row['pairing'] = dict(arm_entry={}, first_gram={}, direction_first={})
     measurements = case['observation']['effective_measurements']
     replay_started = perf_counter() if replay is not None else None
+    representative = {} if case['image_id'] == evidence.PANEL[0] else None
     trace_first = first_dir = first_detail = final_rng = k1_output = None
 
     def save():
@@ -326,6 +342,8 @@ def sample_case(case, folder, truth, payload, model, row, state, replay, parent)
                     parent_arm = evidence.P0_ARMS[arm]
                     evidence.parent_diagnostics(parent, f'{parent_arm}_trace.json', parent_trace, arm)
                     evidence.parent_diagnostics(parent, f'{parent_arm}.pt', output, arm)
+                if representative is not None:
+                    representative[arm] = output
                 save()
                 print('A161 SR DEPTH ARM', case['key'], arm, quality, flush=True)
             except BaseException:
@@ -345,6 +363,12 @@ def sample_case(case, folder, truth, payload, model, row, state, replay, parent)
                 require(result['status'] == 'passed', 'First-image scalar/K1 parent replay exceeded the frozen gate')
 
     pairing['final_rng'] = fingerprint(final_rng)
+    if representative is not None:
+        try:
+            row['representative_pngs'] = save_representative(folder.parent.parent, representative)
+        except OSError as error:
+            row['representative_png_error'] = str(error)
+            print(f'A161 SR DEPTH WARNING representative PNG export: {error}', flush=True)
     row['status'] = 'complete'
     save()
 
@@ -456,17 +480,23 @@ def finalize(root, status, gate, state):
                 totals['input_vjp_attempts'] == totals['input_jvp_attempts'] == 0 and
                 totals['physical_vjp_attempts'] == totals['physical_vjp_completed'] == totals['base_adjoint_actions'],
                 'Frozen full-panel budget or physical VJP ledger differs')
-    failures = [dict(case=r['case']['key'], phase=r.get('failed_phase'), counts=r['counts'],
+    failures = [dict(case=r['case']['key'], phase=r.get('failed_phase'),
+                     counts={part:evidence.sum_cost([count], COUNT_KEYS) for part, count in r['counts'].items()},
                      partial_coverage={arm:evidence.coverage(points) for arm, points in r['trajectory'].items()})
                 for r in rows if r['status'] == 'failed']
-    summary = dict(**status, completed_cases=len(completed), planned_cases=10, sampling_counts=totals,
+    # Detailed replay values, tracebacks and per-point ledgers live in the local evidence files.
+    replay_path = root/'replay.json'
+    replay = rules.read(replay_path) if replay_path.is_file() else {}
+    terminal = {key:value for key, value in status.items() if key != 'traceback'}
+    summary = dict(**terminal, completed_cases=len(completed), planned_cases=10, sampling_counts=totals,
                    partial_sampling_cases=failures, physical_vjp_uncompleted={
                        stage:ledger['physical_vjp_attempts']-ledger['physical_vjp_completed']
                        for stage, ledger in [('sampling', totals), ('cpu_exact', cpu), ('target_exact', exact),
                                              ('target_repeat', repeat)]},
                    validation_counts=dict(cpu_exact=cpu, target_exact=exact, target_repeat=repeat),
                    budget=evidence.budgets(), wall_estimate=gate.get('wall_time_estimate'),
-                   replay=rules.read(root/'replay.json') if (root/'replay.json').is_file() else None,
+                   first_image_replay_status=replay.get('status'),
+                   first_image_replay_seconds=replay.get('wall_seconds_through_gate'),
                    cpu_preflight_seconds=gate.get('cpu_preflight_seconds'),
                    target_admission_seconds=gate.get('target_admission_seconds'),
                    target_model_load_seconds=gate.get('target_model_load_seconds'),

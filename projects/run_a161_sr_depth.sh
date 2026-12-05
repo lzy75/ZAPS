@@ -10,15 +10,17 @@ images=${A161_DEPTH_IMAGES:-/home/lzy/imagenet/256x256}
 weights=${A161_DEPTH_CHECKPOINT:-$source_repo/projects/modules/models/256x256_diffusion_uncond.pt}
 parent=${A161_DEPTH_PARENT_RUN:-/data0/lzy/ZAPS-results/diag_a161_paper_table_completion/20261204T130644Z-XEL2t8X5/p0}
 mode=${A161_DEPTH_MODE:-preflight}
-sync_results=${A161_DEPTH_SYNC:-0}
 [[ $run = /* && -d $run && $pin =~ ^[0-9a-f]{40}$ ]]
 [[ $(git -C "$repo" rev-parse HEAD) == "$pin" ]]
 [[ $mode == preflight || $mode == run ]]
-[[ $sync_results == 0 || $sync_results == 1 ]]
+sync_default=0
 if [[ $mode == run ]]; then
     gpu=${A161_DEPTH_GPU:?explicit single GPU index or UUID required}
     [[ $gpu =~ ^([0-9]+|GPU-[0-9a-fA-F-]+)$ ]]
+    sync_default=1
 fi
+sync_results=${A161_DEPTH_SYNC:-$sync_default}
+[[ $sync_results == 0 || $sync_results == 1 ]]
 
 export PYTHONPATH="$source_repo${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1 CUDA_DEVICE_ORDER=PCI_BUS_ID GIT_TERMINAL_PROMPT=0
@@ -46,6 +48,8 @@ printf 'A161 DEPTH exit=%s log=%s/run.log\n' "$experiment_rc" "$run"
 if [[ $sync_results == 1 ]]; then
     sync_rc=0
     bash "$repo/projects/utils/sync_a161_sr_depth.sh" "$run" 2>&1 | tee "$run/sync.log" || sync_rc=$?
-    printf 'A161 DEPTH archive sync exit=%s log=%s/sync.log\n' "$sync_rc" "$run"
+    if (( sync_rc != 0 )); then
+        printf 'A161 DEPTH WARNING archive sync exit=%s. Local evidence: %s (sync.log)\n' "$sync_rc" "$run" >&2
+    fi
 fi
 exit "$experiment_rc"

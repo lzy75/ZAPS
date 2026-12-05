@@ -171,8 +171,8 @@ class DepthTests(unittest.TestCase):
         del arms['K1']['metrics']['lpips']
         self.assertEqual(ev.replay_gate(arms, frozen)['status'], 'failed')
 
-    def toy_image(self, root, quality):
-        case = dict(task=depth.TASK, dataset='imagenet', image_id='00000', key='sr_00000',
+    def toy_image(self, root, quality, *, image_id='00000'):
+        case = dict(task=depth.TASK, dataset='imagenet', image_id=image_id, key=f'sr_{image_id}',
                     image_sha256='cpu-fixture', seed=1000, measurement_seed=1000)
         folder = root/'cases'/case['key']
         folder.mkdir(parents=True)
@@ -205,6 +205,23 @@ class DepthTests(unittest.TestCase):
             self.assertGreater(total['physical_backend_forwards'], total['base_H_actions'] + total['base_adjoint_actions'])
             self.assertEqual(ev.budgets()['panel_continuation']['base_H_actions'], 4200)
             self.assertEqual(ev.budgets()['panel_continuation']['base_adjoint_actions'], 1800)
+            self.assertEqual(set(row['representative_pngs']), {f'00000_{arm}.png' for arm in depth.ARMS})
+            from PIL import Image
+            import numpy as np
+            from utils.metrics import _to_uint8_numpy
+
+            for arm in depth.ARMS:
+                output = torch.load(root/'cases/sr_00000'/f'{arm}.pt', weights_only=True)
+                with Image.open(root/'representative'/f'00000_{arm}.png') as image:
+                    self.assertEqual((image.format, image.mode, image.size), ('PNG', 'RGB', (32, 32)))
+                    np.testing.assert_array_equal(np.asarray(image), _to_uint8_numpy(output))
+
+    def test_later_images_leave_no_representative_pngs(self):
+        values = ev.replay_baseline()['values']
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.toy_image(root, [values['scalar'], values['K1'], values['K1'], values['K1']], image_id='00001')
+            self.assertFalse((root/'representative').exists())
 
     def test_failed_replay_never_enters_deeper_arms(self):
         values = ev.replay_baseline()['values']
@@ -217,6 +234,7 @@ class DepthTests(unittest.TestCase):
             self.assertEqual(set(row['counts']), {'prefix', 'scalar', 'K1'})
             self.assertEqual(sum(c['forwards'] for c in row['counts'].values()), 330)
             self.assertEqual(rule.read(root/'replay.json')['status'], 'failed')
+            self.assertFalse((root/'representative').exists())
 
     def test_full_panel_joint_gate_and_smallest_depth_lock(self):
         rows = []
@@ -252,12 +270,13 @@ class DepthTests(unittest.TestCase):
             rule.write(root/'gate.json', dict(preflight='passed', cpu_preflight_seconds=1.))
             rule.write(root/'status.json', dict(status='preflight_passed'))
             rule.write(root/'resolved_config.json', {})
+            rule.write(root/'replay.json', dict(status='passed', arms={'scalar': {'psnr': 23.}}))
 
             def failure(args, root, cfg, gate, state):
                 state.update(phase='suffix_K4', case='test')
                 state['rows'].append(dict(case=dict(key='test', image_id='00000', image_sha256='x',
                     observation=dict(y=dict(sha256='y'))), status='failed', arms={}, failed_phase='suffix_K4',
-                    counts=dict(K4=dict(forwards=7, forward_attempts=8, physical_vjp_attempts=9,
+                    counts=dict(K4=dict(forwards=7, forward_attempts=8, calls=[999], physical_vjp_attempts=9,
                                         physical_vjp_completed=8)), trajectory={}))
                 raise SystemExit(67)
 
@@ -271,6 +290,12 @@ class DepthTests(unittest.TestCase):
             self.assertEqual(summary['failed_phase'], 'suffix_K4')
             self.assertEqual(summary['physical_vjp_uncompleted']['sampling'], 1)
             self.assertEqual(summary['sampling_counts']['forward_attempts'], 8)
+            self.assertEqual(summary['first_image_replay_status'], 'passed')
+            self.assertNotIn('replay', summary)
+            self.assertNotIn('traceback', summary)
+            self.assertNotIn('calls', summary['partial_sampling_cases'][0]['counts']['K4'])
+            self.assertIn('traceback', rule.read(root/'status.json'))
+            self.assertIn('arms', rule.read(root/'replay.json'))
 
 
 if __name__ == '__main__':

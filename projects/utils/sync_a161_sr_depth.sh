@@ -4,7 +4,7 @@ set -euo pipefail
 run=${1:?absolute run directory required}
 name=${run##*/}
 [[ $run = /* && -d $run && ! -L $run && $name =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]+$ ]]
-[[ -s "$run/SUMMARY.txt" && -f "$run/run.log" ]]
+[[ -s "$run/SUMMARY.txt" ]]
 destination="synced_results/diag_a161_imagenet_sr_depth/$name"
 ref=refs/heads/results/latest-sync
 https=${A161_DEPTH_HTTPS_ORIGIN:-https://github.com/lzy75/ZAPS.git}
@@ -38,18 +38,12 @@ add_file() {
     if [[ -f $file ]]; then files+=("$relative"); fi
 }
 
-for name in bootstrap.log run.log SUMMARY.txt status.json gate.json resolved_config.json summary.json replay.json absolute.csv paired.csv; do
+for name in SUMMARY.txt summary.json paired.csv; do
     add_file "$name"
 done
-[[ ! -L "$run/cases" ]]
-for i in {0..9}; do
-    printf -v key 'cases/imagenet_super_resolution_%05d_s%d' "$i" "$((1000+i))"
-    [[ ! -L "$run/$key" ]]
-    add_file "$key/run.json"
-    for arm in scalar K1 K2 K4; do
-        add_file "$key/${arm}_trace.json"
-        add_file "$key/${arm}_partial_trace.json"
-    done
+[[ ! -L "$run/representative" ]]
+for arm in scalar K1 K2 K4; do
+    add_file "representative/00000_${arm}.png"
 done
 
 # Build on the live ref, with no checkout and no modification of existing paths.
