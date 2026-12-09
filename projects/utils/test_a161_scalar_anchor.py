@@ -4,13 +4,16 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import numpy as np
+from PIL import Image
 import torch
 
 from modules.diffusion_model import BaseDiffusionModel
+from modules.main_single import load_image_as_tensor
 from modules.wavelet import OrthogonalDWT2D
 from modules.zaps_algorithm import ZAPS, build_irregular_timesteps
 from utils import a161_anchor_runtime as rt
@@ -205,7 +208,10 @@ class ScalarAnchorTests(unittest.TestCase):
         self.assertTrue(torch.equal(delta, row['scalar']['gamma'] * q))
 
     def test_regenerated_observation_is_paired_and_reproducible(self):
-        for dataset, task in (('imagenet', 'super_resolution'), ('ffhq', 'inpainting')):
+        kernel = np.zeros((61, 61), np.float32)
+        kernel[30, 29:32] = [.2, .6, .2]
+        for dataset, task, psf in (('imagenet', 'super_resolution', None), ('ffhq', 'inpainting', None),
+                                   ('ffhq', 'super_resolution', None), ('ffhq', 'motion_deblur', kernel)):
             case = dict(dataset=dataset, task=task, measurement_seed=1020, mask_seed=2001020, key='fixture')
             truth = torch.ones((1, 3, 256, 256)) * .4
             before = torch.get_rng_state().clone()
@@ -213,13 +219,14 @@ class ScalarAnchorTests(unittest.TestCase):
                 a, first, _ = p0.observation(case, truth)
                 b, second, _ = p0.observation(case, truth)
             else:
-                a, first = driver.observation(case, truth, None, 'cpu', counts := {})
-                b, second = driver.observation(case, truth, None, 'cpu', {})
+                a, first = driver.observation(case, truth, psf, 'cpu', counts := {})
+                b, second = driver.observation(case, truth, psf, 'cpu', {})
                 self.assertEqual(counts['H'], 1)
             self.assertEqual(first, second)
             self.assertTrue(torch.equal(a['y'], b['y']))
             self.assertTrue(torch.equal(before, torch.get_rng_state()))
             self.assertEqual(a['mask'] is not None, task == 'inpainting')
+            self.assertEqual(first['mask'], p0.tensor_id(a['mask']) if a['mask'] is not None else None)
 
     def test_accepted_step_inherits_nonzero_true_null_component(self):
         from types import SimpleNamespace
@@ -270,6 +277,66 @@ class ScalarAnchorTests(unittest.TestCase):
                 with self.subTest(name=name), self.assertRaisesRegex(ValueError, f'parent {name} fingerprint differs'):
                     driver.verify_parent_observation(dict(first, **{name: 'changed'}), parent)
             self.assertEqual(driver.imagenet_artifacts(root/'absent', case), {})
+
+    def test_prepare_checks_and_uses_saved_imagenet_observation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            image = root/'00000.png'
+            Image.new('RGB', (256, 256), (97, 140, 153)).save(image)
+            case = dict(dataset='imagenet', task='super_resolution', key='imagenet_super_resolution_00000_s1000',
+                        image=str(image), image_sha256=p0.file_id(image)['sha256'], seed=1000,
+                        measurement_seed=1000, sigma=.05, mask_seed=None)
+            parent = root/'parent'
+            archive = parent/'observations'/f'{case["key"]}.pt'
+            archive.parent.mkdir(parents=True)
+            (parent/'status.json').write_text('{"status":"complete"}')
+            rebuilt, fingerprints, _ = p0.observation(case, load_image_as_tensor(str(image)))
+            self.assertIsNone(rebuilt['mask'])
+            args = SimpleNamespace(preset='sr', imagenet_checkpoint=str(image), imagenet_parent=str(parent))
+            manifest = root/'manifest.json'
+            manifest.write_text(json.dumps({'imagenet': {'checkpoint': p0.file_id(image)}}))
+            variants = {
+                'identical': (rebuilt, None),
+                'mask_added': (dict(rebuilt, mask=torch.ones(1)), 'mask'),
+                'y_set_to_none': (dict(rebuilt, y=None), 'y'),
+                'mask_missing': ({k: v for k, v in rebuilt.items() if k != 'mask'}, 'keys'),
+            }
+            for name in ('y', 'mean', 'standard_noise'):
+                variants[f'{name}_changed'] = (dict(rebuilt, **{name: rebuilt[name] + 1}), name)
+
+            for label, (saved, mismatch) in variants.items():
+                with self.subTest(archive=label):
+                    torch.save(saved, archive)
+                    parent_case = dict(case, observation=dict(fingerprints, artifact=p0.file_id(archive)))
+                    (parent/'resolved_config.json').write_text(json.dumps(dict(
+                        code=dict(commit='e87e714d248b6ecb9594c745416c5fe967f31570'), cases=[parent_case])))
+                    run = root/label
+                    run.mkdir()
+                    gates, execution = {}, {}
+                    with (patch.dict(os.environ, {'CUDA_VISIBLE_DEVICES': ''}),
+                          patch.object(driver, 'MANIFEST', manifest),
+                          patch.object(driver, 'configured_cells', return_value=[dict(
+                              dataset='imagenet', kernel=None, cases=[dict(case)])]),
+                          patch.object(p0, 'archived_regression', return_value=({}, {})),
+                          patch.object(p0, 'model_library', return_value={}),
+                          patch.object(p0, 'metric_gate', return_value={})):
+                        if mismatch is not None:
+                            with self.assertRaisesRegex(ValueError, rf'archived ImageNet observation.*\b{mismatch}\b'):
+                                driver.prepare(args, run, gates, execution, {})
+                            self.assertFalse((run/'observations').exists())
+                            continue
+                        driver.prepare(args, run, gates, execution, {})
+
+                    self.assertIsNone(execution['active_case'])
+                    self.assertIn(case['key'], gates['cpu_observations'])
+                    config = json.loads((run/'resolved_config.json').read_text())
+                    frozen = config['cells'][0]['cases'][0]
+                    self.assertEqual(frozen['observation']['origin'], 'archive')
+                    self.assertEqual(frozen['observation']['archive'], p0.file_id(archive))
+                    reloaded = runner.checked_observation(frozen)
+                    self.assertIsNone(reloaded['mask'])
+                    for name in ('y', 'mean', 'standard_noise'):
+                        self.assertTrue(torch.equal(reloaded[name], rebuilt[name]))
 
     def test_failed_preflight_is_explicit_and_writes_header_only_csv(self):
         with tempfile.TemporaryDirectory() as root:

@@ -149,7 +149,8 @@ def observation(case, truth, kernel, device, count):
     require(abs(rms / SIGMA - 1.) <= .04, f'Observation noise RMS differs: {rms}')
     tensors = {name: val.detach().cpu() if val is not None else None for name, val in
                dict(y=y, mask=mask, mean=mu, standard_noise=noise).items()}
-    provenance = dict(**{name: tensor_id(val) for name, val in tensors.items()}, observed_noise_rms=rms,
+    provenance = dict(**{name: tensor_id(val) if val is not None else None for name, val in tensors.items()},
+                      observed_noise_rms=rms,
                       effective_measurements=residual.numel(), archive=archived if payload else None,
                       origin='archive' if payload else f'{device} seeded FP32 regeneration')
     return tensors, provenance
@@ -205,8 +206,12 @@ def prepare(args, root, gates, execution, identity):
                         archive = parent['observation']
                         saved = torch.load(file_id(archive['path'], archive['sha256'])['path'],
                                            map_location='cpu', weights_only=True)
-                        require(set(saved) == set(payload) and all(tensor_id(saved[k]) == tensor_id(payload[k])
-                                for k in payload), 'A161 P0 archived ImageNet observation differs from frozen protocol')
+                        require(isinstance(saved, dict) and saved.keys() == payload.keys(),
+                                'A161 P0 archived ImageNet observation keys differ from frozen protocol')
+                        for name, value in saved.items():
+                            fingerprint = tensor_id(value) if value is not None else None
+                            require(fingerprint == obs[name],
+                                    f'A161 P0 archived ImageNet observation {name} differs from frozen protocol')
                         payload = saved
                     obs.update(origin='archive' if 'observation' in parent else 'CPU seeded FP32 regeneration',
                                archive=parent.get('observation'),

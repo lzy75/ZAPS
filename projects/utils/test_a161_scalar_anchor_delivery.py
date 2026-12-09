@@ -29,6 +29,10 @@ for n, url in enumerate(a):
         assert all(os.environ[f'GIT_CONFIG_VALUE_{i}'] == '' for i in (0, 1))
         operation = 'fetch' if 'fetch' in a else 'push'
         with open(os.environ['TRANSPORT_TRACE'], 'a') as log: print(operation, transport, file=log)
+        if operation == 'fetch' and os.getenv('CACHED_OBJECT'):
+            git = os.environ['REAL_GIT']
+            assert pathlib.Path('.git/objects/info/alternates').is_file()
+            subprocess.check_call([git, 'cat-file', '-e', os.environ['CACHED_OBJECT']])
         if transport in os.getenv('FAIL_TRANSPORT', '').split(','): sys.exit(1)
         if operation == 'fetch': assert '--progress' in a
         if operation == 'push': assert not any(s.startswith('--force') or s.startswith('+') for s in a)
@@ -52,7 +56,7 @@ os.execv(os.environ['REAL_GIT'], [os.environ['REAL_GIT'], *a])
 '''
 TIMEOUT_SHIM = '''#!/usr/bin/env bash
 set -euo pipefail
-[[ $1 == -k && $2 == 5 && $3 == 30 ]]
+[[ $1 == -k && $2 == 5 && $3 == "${EXPECTED_TIMEOUT:-30}" ]]
 shift 3
 exec "$@"
 '''
@@ -160,20 +164,43 @@ class DeliveryTests(unittest.TestCase):
 
     def test_sync_whitelist_and_same_run_protects_prior_archive(self):
         run = self.fixture_run()
-        self.assert_success(self.invoke(SYNC, run, FAIL_TRANSPORT='https'))
-        self.assertEqual(self.trace.read_text().splitlines()[:3], ['fetch https', 'fetch 22', 'push 22'])
+        sync_env = dict(EXPECTED_TIMEOUT='180')
+        self.assert_success(self.invoke(SYNC, run, FAIL_TRANSPORT='22,443', **sync_env))
+        self.assertEqual(self.trace.read_text().splitlines(), ['fetch 22', 'fetch 443', 'fetch https', 'push https'])
         prefix = f'synced_results/diag_a161_scalar_anchor/{run.name}'
         tree = self.git('-C', self.remote, 'ls-tree', '-r', '--name-only', RESULTS).splitlines()
         self.assertEqual(set(tree), {'kept.txt', f'{prefix}/SUMMARY.txt', f'{prefix}/summary.json',
                                     f'{prefix}/paired_per_image.csv', f'{prefix}/representative/imagenet_super_resolution_00000_K1.png'})
         self.assertIn('incomplete', self.git('-C', self.remote, 'show', f'{RESULTS}:{prefix}/summary.json'))
-        self.assert_success(self.invoke(SYNC, run))
+        self.assert_success(self.invoke(SYNC, run, **sync_env))
         (run/'SUMMARY.txt').write_text('attempt to overwrite')
-        self.assertEqual(self.invoke(SYNC, run).returncode, 65)
+        self.assertEqual(self.invoke(SYNC, run, **sync_env).returncode, 65)
+
+    def test_first_sync_fetch_has_local_objects_and_uses_configurable_budget(self):
+        refs = self.git('-C', self.source, 'show-ref')
+        run = self.fixture_run()
+        cached_blob = self.git('-C', self.source, 'rev-parse', f'{self.base}:kept.txt')
+        call = self.invoke(SYNC, run, CACHED_OBJECT=cached_blob,
+                           A161_ANCHOR_SYNC_TIMEOUT_SECONDS='240', EXPECTED_TIMEOUT='240')
+        self.assert_success(call)
+        self.assertIn('reuses Git objects', call.stdout)
+        self.assertEqual(self.trace.read_text().splitlines(), ['fetch 22', 'push 22'])
+        self.assertEqual(self.git('-C', self.source, 'show-ref'), refs)
+        self.assertEqual(self.git('-C', self.source, 'status', '--porcelain'), '')
+        self.assertEqual(self.git('-C', self.remote, 'rev-parse', f'{RESULTS}^'), self.base)
+
+    def test_sync_without_local_checkout_preserves_an_existing_run(self):
+        previous, current = self.fixture_run('old'), self.fixture_run('new')
+        sync_env = dict(A161_ANCHOR_SERVER_CHECKOUT=str(self.root/'absent'), EXPECTED_TIMEOUT='180')
+        self.assert_success(self.invoke(SYNC, previous, **sync_env))
+        previous_path = f'synced_results/diag_a161_scalar_anchor/{previous.name}'
+        tree = self.git('-C', self.remote, 'rev-parse', f'{RESULTS}:{previous_path}')
+        self.assert_success(self.invoke(SYNC, current, **sync_env))
+        self.assertEqual(self.git('-C', self.remote, 'rev-parse', f'{RESULTS}:{previous_path}'), tree)
 
     def test_sync_recovers_a_real_non_fast_forward_without_overwriting_parent(self):
         run = self.fixture_run()
-        call = self.invoke(SYNC, run, INJECT_RACE='1')
+        call = self.invoke(SYNC, run, INJECT_RACE='1', EXPECTED_TIMEOUT='180')
         self.assert_success(call)
         self.assertIn('rejected', call.stderr)
         self.assertEqual(self.git('-C', self.remote, 'log', '-2', '--format=%s', RESULTS).splitlines()[-1], 'parallel writer')
@@ -191,7 +218,7 @@ class DeliveryTests(unittest.TestCase):
                           'if [[ $4 == preflight ]]; then exit 0; fi\nexit 42\n')
         python.chmod(0o755)
         call = self.invoke(checkout/'projects/run_a161_scalar_anchor.sh', run, pin, A161_ANCHOR_PYTHON=str(python),
-                           A161_ANCHOR_GPU='7', A161_ANCHOR_SYNC='1', FAIL_TRANSPORT='22,443,https')
+                           A161_ANCHOR_GPU='7', A161_ANCHOR_SYNC='1', FAIL_TRANSPORT='22,443,https', EXPECTED_TIMEOUT='180')
         self.assertEqual(call.returncode, 42, msg=call.stdout + call.stderr)
         self.assertIn('preflight=\n', call.stdout)
         self.assertIn('run=7\n', call.stdout)
