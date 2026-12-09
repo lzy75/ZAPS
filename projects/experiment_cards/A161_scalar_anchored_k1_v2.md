@@ -5,7 +5,7 @@ date: 2026-12-09
 version: v2
 previous: A161_scalar_anchored_k1_v1.md, independent review returned
 line: A
-status: planned, pending independent review and direction gate
+status: reviewed, ready for Ubuntu CPU preflight and GPU admission
 design: Orca item 42, diagonal_anchor_review_v1.md
 ---
 
@@ -78,7 +78,7 @@ SR 后端前向等于逻辑 H + 精确 Hᵀ + 反向回放，ImageNet 各阶段�
 
 ## 评审记录
 
-- 2026-12-09，独立测测 Codex 会话，v1 退回。要求逐格 CPU/目标设备与复播 gates，继承 ImageNet 每例 H 一致性和 SR 重复精确伴随，定位前缀失败边界，给出完整物理账本及四格同身份联合判据。v2 已逐项补充，独立复核结论待评审人填写。
+- 2026-12-09，独立测测 Codex 会话，v1 退回。要求逐格 CPU/目标设备与复播 gates，继承 ImageNet 每例 H 一致性和 SR 重复精确伴随，定位前缀失败边界，给出完整物理账本及四格同身份联合判据。
 - 2026-12-09，独立测测 Codex 会话，v2 复审修订前 SHA-256 前缀 `c04e8fde`。放行门与预算主体通过，两项退回补正。其一是缺父 `.pt` 时仍执行已有四项张量指纹的重建核验。其二是明确四格联合判决和运动保留不可判、回退及打平的证据边界。本次修订落实这两项，最终独立放行待原评审人签结。
 - 2026-12-09，独立测测 Codex/GPT-6 会话最终复核通过。复核卡片 SHA-256 为 `df0c9050a46ba401c5e7317158743ae59c38aedf7083dbea4218ff88020c36c0`。父 `.pt` 缺失仍核验父配置指纹；父文件和指纹均缺时，证据限于冻结规则重建后的指标复现。四格联合判决优先级及不可判边界通过，无剩余设计整改。本项签结仅覆盖独立设计评审。
-- 整体方向把控（鞭鞭）待填。记录评审人、模型、日期、范围、结论与排期。
+- 2026-12-09，鞭鞭，整体方向把控通过。复核卡片 SHA-256 为 `df0c9050a46ba401c5e7317158743ae59c38aedf7083dbea4218ff88020c36c0`。核对范围为超分负例、补洞波动、运动增益守护、三臂共享 270F/9B 前缀与零新增 NFE、`sr` 先于 `boundary_blur`、三指标与 90% 联合首筛、两批合计约 28–41 分钟的排期、12-10 逾期纳入备份页，以及复用 `e87e714d` 的设备骨架。本项评审限整体方向，技术细节由独立评审覆盖，本次未运行 GPU。

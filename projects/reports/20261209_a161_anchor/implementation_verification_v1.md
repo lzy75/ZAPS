@@ -45,6 +45,8 @@ PYTHONPATH=projects:. CUDA_VISIBLE_DEVICES='' python -m unittest -v \
 
 `scripts/bootstrap_a161_scalar_anchor.sh`、`projects/run_a161_scalar_anchor.sh`、`projects/utils/sync_a161_scalar_anchor.sh` 通过 Bash 语法核验。Ubuntu 命令稿由 bootstrap 原文和最后审定 SHA 展开为单个可粘贴的子 shell，不包含 bundle 或共享工作树操作。测试中的传输故障为隔离模拟，不代表已在 Ubuntu 验证每条公网路径。
 
+另用固定提交 `e2cd90c9` 和真实 shell/Python 入口执行 `A161_ANCHOR_MODE=preflight`，显式提供不存在的本地 ImageNet 目录并关闭同步。预期得到退出码 1，`status.json` 与 `summary.json` 均为 `incomplete`，失败阶段 `cpu_preflight`，0 对、0 模型前向，未进入 CUDA 准入。
+
 ## 时钟与未验证项
 
 原深度故障的 ImageNet 同首图前缀 42.83 s、模型加载 10.61 s、CPU 预检 20.97 s。A160 FFHQ 归档的历史 300F/10B 为约 27–29 s 每图。按 360F/12B、每格十图并留出鉴权、校验、CPU 指标和写盘波动，相近环境估算 `sr` 17–25 分钟，`boundary_blur` 11–16 分钟。传输与共享 GPU 的真实等待时间未知。
