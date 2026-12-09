@@ -12,17 +12,19 @@ def make_operator(case, device, count=None, size=256, kernel=None):
     return build(case, device, count=count, size=size, kernel=kernel)
 
 
-def train_prefix(model, operator, y, case):
+def train_prefix(model, operator, y, case, *, config=None, check=None):
     """Run the common nine ZAPS epochs and retain its Adam state."""
     import torch
     import torch.nn.functional as F
     from modules.zaps_algorithm import ZAPS
     from utils.diag_learning_rate_ablation import set_seed
     set_seed(case['seed'])
-    zaps = ZAPS(model, operator, **rules.configuration(case['task']))
+    zaps = ZAPS(model, operator, **(config if config is not None else rules.configuration(case['task'])))
     optimizer = torch.optim.Adam([zaps.zeta, zaps.D], lr=zaps.lr)
     initial = torch.randn(y.shape[0], zaps.channels, zaps.img_size, zaps.img_size,
                           device=zaps.device)
+    if check is not None:
+        check(zaps, y, initial, optimizer)
     losses = []; nfe = [0]
     for _ in range(9):
         optimizer.zero_grad()
@@ -33,11 +35,13 @@ def train_prefix(model, operator, y, case):
         optimizer.step()
         with torch.no_grad(): zaps.zeta.data.clamp_(min=1e-6)
         losses.append(float(loss.detach()))
+    if check is not None:
+        check(zaps, y, initial, optimizer)
     return dict(entry=clock.snapshot(zaps, initial), optimizer=copy.deepcopy(optimizer.state_dict()),
                 losses=losses, nfe_counter=nfe[0])
 
 
-def _custom_suffix(zaps, y, initial, arm):
+def _custom_suffix(zaps, y, initial, arm, *, diagonal=None):
     import torch
     from modules.zaps_algorithm import ddpm_posterior_step
     x = initial.to(zaps.device); ab = zaps.dm.alphas_cumprod; trace = []
@@ -61,7 +65,8 @@ def _custom_suffix(zaps, y, initial, arm):
                                          r.numel(), rules.SIGMA)
             delta = row['gamma']*q; detail = dict(status='CLOSED_SCALAR', scalar=row)
         elif arm == 'CLOSED_DIAG_SUFFIX':
-            delta, detail, module = repaired.exact_diagonal_with_native_straight_through(
+            update = diagonal or repaired.exact_diagonal_with_native_straight_through
+            delta, detail, module = update(
                 zaps, zaps.A, clean, q, residual, ab[t], rules.SIGMA, module)
         else: raise ValueError('Unknown custom suffix')
         x = uncond+delta
@@ -70,28 +75,36 @@ def _custom_suffix(zaps, y, initial, arm):
     return x, trace, module
 
 
-def run_suffix(model, operator, y, case, arm, prefix):
+def run_suffix(model, operator, y, case, arm, prefix, *, config=None, check=None, diagonal=None):
     """Replay one final epoch from the exact same learned entry and RNG."""
     import torch
     import torch.nn.functional as F
     from modules.zaps_algorithm import ZAPS
-    zaps = ZAPS(model, operator, **rules.configuration(case['task']))
+    zaps = ZAPS(model, operator, **(config if config is not None else rules.configuration(case['task'])))
     with torch.no_grad():
         zaps.zeta.copy_(prefix['entry']['zeta'].to(zaps.device))
         zaps.D.copy_(prefix['entry']['D'].to(zaps.device))
     optimizer = torch.optim.Adam([zaps.zeta, zaps.D], lr=zaps.lr)
     optimizer.load_state_dict(copy.deepcopy(prefix['optimizer']))
-    torch.set_rng_state(prefix['entry']['cpu_rng'])
-    if prefix['entry']['cuda_rng']: torch.cuda.set_rng_state_all(prefix['entry']['cuda_rng'])
+    torch.set_rng_state(prefix['entry']['cpu_rng'].cpu())
+    if prefix['entry']['cuda_rng']:
+        torch.cuda.set_rng_state_all([state.cpu() for state in prefix['entry']['cuda_rng']])
     optimizer.zero_grad(); initial = prefix['entry']['initial'].to(zaps.device)
+    if check is not None:
+        check(zaps, y, initial, optimizer)
     if arm == 'ZAPS_SUFFIX':
         output = zaps._reverse_diffusion(y, nfe_counter=[0], eta_override=zaps.eta,
                                          init_noise=initial)
         trace, module = [], {}
-    else: output, trace, module = _custom_suffix(zaps, y, initial, arm)
-    loss = F.mse_loss(zaps.A.H(output), y); loss.backward()
+    elif diagonal is None: output, trace, module = _custom_suffix(zaps, y, initial, arm)
+    else: output, trace, module = _custom_suffix(zaps, y, initial, arm, diagonal=diagonal)
+    measurement = zaps.A.H(output)
+    loss = F.mse_loss(measurement, y); loss.backward()
     torch.nn.utils.clip_grad_norm_([zaps.zeta,zaps.D], max_norm=1.); optimizer.step()
     with torch.no_grad(): zaps.zeta.data.clamp_(min=1e-6)
     final_rng = dict(cpu=torch.get_rng_state().clone(), cuda=torch.cuda.get_rng_state_all())
-    return output.detach().cpu(), dict(loss=float(loss.detach()), trace=trace,
-        module_counts=module, final_rng=final_rng)
+    detail = dict(loss=float(loss.detach()), trace=trace, module_counts=module, final_rng=final_rng)
+    if check is not None:
+        residual = closed._informative(measurement.detach() - y, zaps.A).double()
+        detail['physical_rmse'] = float(residual.square().mean().sqrt())
+    return output.detach().cpu(), detail

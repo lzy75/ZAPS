@@ -29,7 +29,8 @@ def _observed_tensor(vector, template, operator):
     return result
 
 
-def diagonal_update(z, operator, clean, q, residual, alpha, sigma, counts):
+def diagonal_update(z, operator, clean, q, residual, alpha, sigma, counts, *,
+                    anchoring=None, audit=False):
     """One exact steepest-descent step for the frozen linear observation proxy.
 
     The scalar solution is a feasible initializer.  All work is H/H^T and db4;
@@ -54,6 +55,21 @@ def diagonal_update(z, operator, clean, q, residual, alpha, sigma, counts):
         response0 = _informative(operator.H(clean + delta0 / scale) - base, operator).double()
         error = response0 - omega * r
         old_value = .5 * _dot(error, error)
+        point = {}
+        if audit or anchoring is not None:
+            q2 = _dot(coefficients, coefficients)
+            point = dict(c_q=_dot(native_response, native_response) / q2 if q2 > 0 else 0.,
+                         c_g=None, relative_displacement=0.)
+        if anchoring is not None:
+            # The scalar arm returns gamma*q without a DWT round trip.
+            scalar_delta = scalar['gamma'] * q.detach()
+            scalar_error = scalar['gamma'] * native_response - omega * r
+            point['scalar_proxy_linear'] = .5 * _dot(scalar_error, scalar_error)
+            if not (math.isfinite(old_value) and math.isfinite(point['scalar_proxy_linear']) and
+                    torch.isfinite(scalar_delta).all()):
+                raise ValueError('Invalid closed-scalar anchor; cannot fall back')
+            if not scalar['resolved'] or not _dot(p0, p0):
+                return scalar_delta, anchoring.fallback(point, scalar, old_value, 'ZERO_ANCHOR'), counts
 
         full_error = _observed_tensor(error, base, operator)
         image_gradient = operator.transpose(full_error.to(base.dtype)) / scale
@@ -62,7 +78,9 @@ def diagonal_update(z, operator, clean, q, residual, alpha, sigma, counts):
         gradient = z.dwt.analysis(image_gradient) * support
         numerator = _dot(gradient, gradient)
         if numerator <= 0:
-            return delta0, dict(status='ZERO_PROXY_GRADIENT', scalar=scalar,
+            if anchoring is not None:
+                return scalar_delta, anchoring.fallback(point, scalar, old_value, 'ZERO_PROXY_GRADIENT'), counts
+            return delta0, dict(**point, status='ZERO_PROXY_GRADIENT', scalar=scalar,
                                 proxy_initial=old_value, proxy_final=old_value,
                                 eta=0., correction_norm=_norm(delta0)), counts
 
@@ -72,23 +90,54 @@ def diagonal_update(z, operator, clean, q, residual, alpha, sigma, counts):
                                          operator).double()
         denominator = _dot(gradient_response, gradient_response)
         if denominator <= 0 or not math.isfinite(denominator):
-            return delta0, dict(status='ZERO_PROXY_CURVATURE', scalar=scalar,
+            if anchoring is not None:
+                return scalar_delta, anchoring.fallback(point, scalar, old_value, 'ZERO_PROXY_CURVATURE'), counts
+            return delta0, dict(**point, status='ZERO_PROXY_CURVATURE', scalar=scalar,
                                 proxy_initial=old_value, proxy_final=old_value,
                                 eta=0., correction_norm=_norm(delta0)), counts
 
         eta = numerator / denominator
+        if audit or anchoring is not None:
+            point['c_g'] = denominator / numerator
+        if anchoring is not None:
+            eta, proposal = anchoring.step(point['c_g'], point['c_q'], numerator, _dot(p0, p0))
+            point.update(proposal)
+            if eta is None:
+                return scalar_delta, anchoring.fallback(point, scalar, old_value, 'INVALID_SOLVE'), counts
         candidate = (p0 - eta * gradient) * support
-        counts['module_dwt_synthesis'] += 1
-        delta = z.dwt.synthesis(candidate)
+        if anchoring is None:
+            counts['module_dwt_synthesis'] += 1
+            delta = z.dwt.synthesis(candidate)
+        else:
+            # Add only the range-space correction to the exact scalar image.
+            # Reuse W^T g instead of round-tripping the scalar through W^T W.
+            delta = scalar_delta - eta * gradient_image
+            # The exact-forward bridge adds zero. Audit the actual image to be returned.
+            relative, reason = anchoring.audit_candidate(p0, gradient, candidate, scalar_delta, delta)
+            point['proposed_relative_displacement'] = relative
+            if reason is not None:
+                return scalar_delta, anchoring.fallback(point, scalar, old_value, reason), counts
         new_response = _informative(operator.H(clean + delta / scale) - base, operator).double()
         new_error = new_response - omega * r
         new_value = .5 * _dot(new_error, new_error)
         tolerance = 128 * torch.finfo(clean.dtype).eps * max(1., old_value)
+        if anchoring is not None:
+            point['proposed_proxy'] = new_value if math.isfinite(new_value) else None
+            scalar_tolerance = 128 * torch.finfo(clean.dtype).eps * max(1., point['scalar_proxy_linear'])
+            if (not math.isfinite(new_value) or new_value > old_value + tolerance or
+                    new_value > point['scalar_proxy_linear'] + scalar_tolerance):
+                return scalar_delta, anchoring.fallback(point, scalar, old_value, 'PROXY_REJECTED'), counts
+            point['relative_displacement'] = relative
         if not math.isfinite(new_value) or new_value > old_value + tolerance:
             raise RuntimeError('Closed diagonal proxy failed its exact quadratic descent gate')
+        if audit and anchoring is None:
+            scalar_delta = scalar['gamma'] * q.detach()
+            bridged = delta + q - q.detach()
+            point['relative_displacement'] = (_norm(bridged - scalar_delta) / _norm(scalar_delta)
+                                               if _norm(scalar_delta) else None)
         qn = _norm(q); dn = _norm(delta)
         return delta, dict(
-            status='CLOSED_DIAGONAL_ACCEPTED', scalar=scalar,
+            **point, status='ANCHORED_ACCEPTED' if anchoring is not None else 'CLOSED_DIAGONAL_ACCEPTED', scalar=scalar,
             proxy_initial=old_value, proxy_final=new_value,
             proxy_gain=old_value - new_value, eta=eta,
             native_norm=qn, correction_norm=dn,

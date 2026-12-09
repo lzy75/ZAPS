@@ -1,6 +1,7 @@
 """A161 stage runner. CPU preflight and explicitly selected production are separate."""
 import argparse
 import csv
+import gc
 from datetime import datetime, timezone
 import math
 import os
@@ -10,6 +11,7 @@ import shutil
 from statistics import mean
 import subprocess
 import sys
+from time import perf_counter
 import traceback
 
 PROJECTS = Path(__file__).resolve().parents[1]
@@ -228,7 +230,7 @@ def admitted(gpu, dataset):
     visible = os.environ.get('CUDA_VISIBLE_DEVICES')
     rules.require(visible and visible == gpu and ',' not in visible and
                   torch.cuda.is_available() and torch.cuda.device_count()==1,
-                  'Expose exactly one explicitly assigned GPU via CUDA_VISIBLE_DEVICES')
+                  'CUDA unavailable or CUDA_VISIBLE_DEVICES does not expose one explicitly assigned GPU')
     uuid = rules.available_gpus(gpu_inventory(), visible, visible)[0]['uuid']
     info = resource(uuid, dataset)
     rules.require(info['admitted'] and torch.cuda.mem_get_info(0)[0]>=rules.MIN_FREE[dataset],
@@ -237,99 +239,170 @@ def admitted(gpu, dataset):
 
 
 def production_p0(args, root, cfg, gates, execution):
+    """Run the same P0 target gates, model loader and shared-prefix sampler for both stages."""
     import torch
-    from modules.diffusion_model import ImageNetDiffusionModel
+    from modules.diffusion_model import FFHQDiffusionModel, ImageNetDiffusionModel
     from modules.main_single import load_image_as_tensor
     from utils.a67_model_freeze import frozen_network
     from utils.diag_a152_dps_depth_confirmation import gpu_samples, timing_status
     from utils.historical_ffhq_runtime import precision
 
-    rules.require(cfg['model_config'] == ImageNetDiffusionModel.MODEL_CONFIG and
+    anchored = args.stage == 'anchor'
+    cells = cfg['cells'] if anchored else [dict(dataset='imagenet', cases=cfg['cases'])]
+    checkpoints = cfg['checkpoints'] if anchored else dict(imagenet=cfg['checkpoint'])
+    models = dict(imagenet=ImageNetDiffusionModel, ffhq=FFHQDiffusionModel)
+    samplers = cfg['models'] if anchored else dict(imagenet=cfg['model_config'])
+    rules.require(all(samplers[name] == models[name].MODEL_CONFIG for name in checkpoints) and
                   cfg['model_library'] == p0.model_library(rules.read(p0.EVIDENCE)),
                   'Model config or imported model library differs from CPU preflight')
+    if anchored:
+        from importlib.metadata import version
+        from utils import diag_a161_scalar_anchor as experiment
+        from utils.a161_anchor import Anchor
+        rules.require(all(version(k) == v for k,v in cfg['software'].items()), 'CPU/GPU environments differ')
+        anchor = Anchor(**cfg['anchor'])
     execution.update(operation='target_admission', active_case=None)
-    device = admitted(args.gpu, 'imagenet')
-    gates['device'] = device
+    devices = {name: admitted(args.gpu, name) for name in checkpoints}
+    gates['device'] = devices if anchored else devices['imagenet']
     gpu_gates = gates.setdefault('target_operator_gates', {})
-    rows, todo = execution['rows'], []
-    for case in cfg['cases']:
-        execution.update(operation='target_operator_gate', active_case=case['key'])
-        payload = checked_observation(case)
-        truth = load_image_as_tensor(case['image'])
-        with precision('LEGACY_IEEE'):
-            op = p0.operator(case, 'cuda:0', payload['mask'])
-            gate = p0.operator_gate(op, truth.to('cuda:0'))
-            err = p0.rel_error(op.H(truth.to('cuda:0')).cpu(), payload['mean'])
-        rules.require(err <= p0.TOL, f'CPU and target-H clean observations differ: {case["key"]}: {err}')
-        target_gate = gpu_gates[case['key']] = dict(**gate, cpu_observation_relative_error=err)
-        try:
-            if case['task'] == 'super_resolution':
-                repeat = target_gate['sr_repeat'] = {}
-                residual = (payload['y'] - payload['mean']).to('cuda:0')
-                with precision('LEGACY_IEEE'):
-                    p0.sr_repeat_adjoint_gate(op, residual, repeat)
-        except BaseException:
-            target_gate.update(status='failed', exact_adjoint_status=gate['status'])
-            raise
-        finally:
-            rules.write(root/'gate.json', gates)
-            if case['task'] == 'super_resolution':
-                print('A161 P0 SR TARGET ADJOINT', case['key'], target_gate['sr_repeat'], flush=True)
-        folder = root/'cases'/case['key']
-        if folder.exists():
-            execution['operation'] = 'verify_saved_case'
-            row = rules.read(folder/'run.json')
-            verify_outputs(row, cfg, case, folder)
-            rows.append(row)
-        else:
-            todo.append(case)
-    execution.update(operation='verify_target_assets', active_case=None)
-    for name in ('backbone','calibration'):
-        asset = gates['metrics'][name]
-        p0.file_id(asset['path'], asset['sha256'])
-    checkpoint = cfg['checkpoint']
-    p0.file_id(checkpoint['path'], checkpoint['sha256'])
-    if todo:
-        execution['operation'] = 'load_model'
-        model = ImageNetDiffusionModel(ckpt_path=checkpoint['path'], device='cuda:0')
-        model.model.eval()
-        rules.require({p.dtype for p in model.model.parameters()}=={torch.float32} and
-                      not model.MODEL_CONFIG['use_fp16'], 'A114 ImageNet model must be FP32')
-        with frozen_network(model.model):
-            for case in todo:
-                execution.update(operation='reconstruct_case', active_case=case['key'])
-                folder = root/'cases'/case['key']
-                folder.mkdir(parents=True)
+    rows = execution['rows']
+    for asset in ('backbone', 'calibration'):
+        fingerprint = gates['metrics'][asset]
+        p0.file_id(fingerprint['path'], fingerprint['sha256'])
+
+    for dataset, checkpoint in checkpoints.items():
+        device = devices[dataset]
+        todo = []
+        for cell in (cell for cell in cells if cell['dataset'] == dataset):
+            kernel = experiment.load_kernel(cell['kernel']) if anchored else None
+            build = experiment.runtime.make_operator if anchored else p0.operator
+            for index, case in enumerate(cell['cases']):
+                execution.update(operation='target_operator_gate', active_case=case['key'])
+                truth = load_image_as_tensor(p0.file_id(case['image'], case['image_sha256'])['path'])
+                target_gate = gpu_gates[case['key']] = dict(status='running', observation_calls={})
                 try:
+                    with precision('LEGACY_IEEE'):
+                        if anchored and dataset == 'ffhq':
+                            tensors, meta = experiment.observation(case, truth, kernel, 'cuda:0',
+                                                                    target_gate['observation_calls'])
+                            experiment.store_observation(root, case, tensors, meta)
+                        payload = checked_observation(case)
+                        op = build(case, 'cuda:0', payload['mask'], kernel=kernel)
+                        exact = getattr(op, 'base', op)
+                        full_gate = not anchored or index == 0
+                        if full_gate:
+                            if anchored:
+                                with experiment.operator_ledger(exact, target_gate.setdefault('exact_calls', {})):
+                                    gate = p0.operator_gate(exact, truth.to('cuda:0'))
+                                target_gate['exact_adjoint'] = gate
+                            else:
+                                gate = p0.operator_gate(exact, truth.to('cuda:0'))
+                                target_gate.update(gate)
+                        if dataset == 'imagenet':
+                            if anchored:
+                                with experiment.operator_ledger(exact, target_gate.setdefault('agreement_calls', {})):
+                                    comparison = exact.H(truth.to('cuda:0')).cpu()
+                            else:
+                                comparison = exact.H(truth.to('cuda:0')).cpu()
+                            err = p0.rel_error(comparison, payload['mean'])
+                            target_gate['cpu_observation_relative_error'] = err
+                            rules.require(err <= p0.TOL, f'CPU and target H observations differ: {case["key"]}: {err}')
+                        if case['task'] == 'super_resolution':
+                            residual = (payload['y'] - payload['mean']).to('cuda:0')
+                            repeat = target_gate['sr_repeat'] = {}
+                            p0.sr_repeat_adjoint_gate(exact, residual, repeat)
+                    target_gate['status'] = 'passed'
+                except BaseException:
+                    target_gate['status'] = 'failed'
+                    raise
+                finally:
+                    rules.write(root/'gate.json', gates)
+                folder = root/'cases'/case['key']
+                if folder.exists():
+                    execution['operation'] = 'verify_saved_case'
+                    row = rules.read(folder/'run.json')
+                    rules.require(not anchored, 'Anchored runs do not overwrite previous attempts')
+                    verify_outputs(row, cfg, case, folder)
+                    rows.append(row)
+                else:
+                    todo.append((cell, case, folder, kernel, index))
+        if not todo:
+            continue
+        execution.update(operation='load_model', active_case=None)
+        p0.file_id(checkpoint['path'], checkpoint['sha256'])
+        model = models[dataset](ckpt_path=checkpoint['path'], device='cuda:0')
+        model.model.eval()
+        rules.require({p.dtype for p in model.model.parameters()} == {torch.float32} and
+                      not model.MODEL_CONFIG['use_fp16'], 'A161 model must be FP32')
+        with frozen_network(model.model):
+            for cell, case, folder, kernel, index in todo:
+                execution.update(operation='reconstruct_case', active_case=case['key'])
+                folder.mkdir(parents=True)
+                start = perf_counter()
+                try:
+                    adapter = None
+                    if anchored:
+                        previous = (experiment.imagenet_artifacts(Path(cfg['imagenet_parent']), case)
+                                    if dataset == 'imagenet' and index == 0 else {})
+                        adapter = experiment.runtime.PresetCase(cell, case, anchor,
+                                                               previous.get('prefix', {}).get('path'))
+                        torch.cuda.reset_peak_memory_stats()
                     with gpu_samples(device['uuid']) as samples:
                         row = p0.sample_case(case, folder, load_image_as_tensor(case['image']),
-                                             checked_observation(case), model, case['observation'])
+                                             checked_observation(case), model, case['observation'],
+                                             kernel=kernel, experiment=adapter)
                     row.update(device_uuid=device['uuid'], device_environment=device,
                                gpu_samples=samples, timing_status=timing_status(samples))
+                    if anchored:
+                        row.update(traces=adapter.traces, wall_seconds=perf_counter()-start,
+                                   gpu_peak_allocated_bytes=torch.cuda.max_memory_allocated(),
+                                   gpu_peak_reserved_bytes=torch.cuda.max_memory_reserved(),
+                                   observation_calls=gpu_gates[case['key']]['observation_calls'])
+                        experiment.finish_case(root, cell, row, adapter)
+                    else:
+                        verify_outputs(row, cfg, case, folder)
                     rules.write(folder/'run.json', row)
-                    verify_outputs(row, cfg, case, folder)
                 except BaseException:
                     file = folder/'run.json'
-                    row = rules.read(file) if file.exists() else dict(case=case)
+                    row = rules.read(file) if file.exists() else dict(case=case, phase=execution['operation'])
                     row.update(status='failed', cost_is_lower_bound=True, traceback=traceback.format_exc())
                     execution['failed_row'] = row
                     rules.write(file, row)
                     raise
                 rows.append(row)
                 execution['operation'] = 'record_progress'
-                p0_report(root, cfg, rows)
+                if not anchored:
+                    p0_report(root, cfg, rows)
+        del model
+        gc.collect()
+        torch.cuda.empty_cache()
     execution.update(operation='verify_budget', active_case=None)
-    p0_report(root, cfg, rows)
+    if anchored:
+        total = attempt_cost(rows)
+        rules.require(len(rows) == 20 and total['forwards'] == total['forward_attempts'] == 7200 and
+                      total['optimizer_backward_attempts'] == total['optimizer_backward_completed'] == 240 and
+                      total['input_vjp_attempts'] == total['input_jvp_attempts'] == 0,
+                      'Anchored preset budget differs')
+    else:
+        p0_report(root, cfg, rows)
 
 
 def parser():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('stage', choices=('p0',))
+    ap.add_argument('stage', choices=('p0','anchor'))
     ap.add_argument('phase', choices=('preflight','run'))
     ap.add_argument('--root', type=Path, required=True, help=f'Run directory under {DEFAULT_ROOT}')
     ap.add_argument('--gpu')
     ap.add_argument('--imagenet-dir', type=Path, default=p0.a114.DATA)
     ap.add_argument('--checkpoint', type=Path, default=p0.a114.CHECKPOINT)
+    from utils.diag_a161_scalar_anchor import PRESETS
+    ap.add_argument('--pin')
+    ap.add_argument('--preset', choices=PRESETS, default='sr')
+    ap.add_argument('--ffhq-dir', default='/home/lzy/FFHQ/00000/00000')
+    ap.add_argument('--imagenet-checkpoint')
+    ap.add_argument('--ffhq-checkpoint')
+    ap.add_argument('--motion-kernel')
+    ap.add_argument('--imagenet-parent')
     return ap
 
 
@@ -337,27 +410,41 @@ def main():
     args = parser().parse_args()
     stage_dir = args.stage
     parent = args.root.resolve()
-    root = parent/stage_dir
+    anchored = stage_dir == 'anchor'
+    if anchored:
+        from utils import diag_a161_scalar_anchor as experiment
+    root = parent if anchored else parent/stage_dir
     parent.mkdir(parents=True, exist_ok=True)
     with exclusive(parent/f'{stage_dir}.lock'):
         status = root/'status.json'
         gatefile = root/'gate.json'
         if args.phase=='preflight':
-            root.mkdir()
+            if anchored:
+                rules.require(not status.exists(), 'Use a fresh result directory')
+            else:
+                root.mkdir()
             gates = dict(status='checking', stage=args.stage)
         else:
             gates = rules.read(gatefile)
             previous = rules.read(status)
-            rules.require(gates.get('preflight')=='passed' and previous['status'] in ('preflight_passed','complete'),
+            allowed = ('preflight_passed',) if anchored else ('preflight_passed','complete')
+            rules.require(gates.get('preflight')=='passed' and previous['status'] in allowed,
                           'Preflight or previous production failed. Preserve it and choose a new run ID.')
         journal = dict(experiment='A161', stage=args.stage, phase=args.phase,
                        started=time_utc(), status='running')
         execution = dict(rows=[], failed_row=None, operation='setup', active_case=None)
         rules.write(status, journal)
+        begin = perf_counter()
+        cfg = {}
         try:
             identity = code_identity()
             print(f'A161 {args.stage.upper()} {args.phase.upper()} {root}', flush=True)
-            if args.phase=='preflight':
+            if anchored:
+                rules.require(args.pin == identity['commit'], 'Anchored execution requires the fixed reviewed SHA')
+            if args.phase=='preflight' and anchored:
+                experiment.prepare(args, root, gates, execution, identity)
+                journal['config_sha256'] = rules.digest(root/'resolved_config.json')
+            elif args.phase=='preflight':
                 rules.write(root/'resolved_config.json', dict(experiment='A161', stage='p0', status='qualifying',
                     code=identity, checkpoint=str(args.checkpoint.resolve()),
                     imagenet_dir=str(args.imagenet_dir.resolve()), arms=list(p0.ARMS), operators=p0.OPERATORS))
@@ -365,6 +452,12 @@ def main():
             else:
                 cfg = rules.read(root/'resolved_config.json')
                 rules.require(cfg['code']==identity, 'Frozen executable identity changed')
+                if anchored:
+                    rules.require(cfg['preset'] == args.preset and
+                                  rules.digest(root/'resolved_config.json') == previous['config_sha256'],
+                                  'Frozen preset or configuration changed after CPU preflight')
+                    journal['config_sha256'] = previous['config_sha256']
+                    journal['cpu_preflight_seconds'] = previous['wall_seconds']
                 if previous['status']=='complete':
                     for case in cfg['cases']:
                         execution.update(operation='verify_saved_case', active_case=case['key'])
@@ -380,12 +473,22 @@ def main():
         except BaseException as error:
             gates.update(status='failed', error=repr(error))
             gates[args.phase] = 'failed'
-            journal.update(status='failed', error=repr(error), traceback=traceback.format_exc(), finished=time_utc())
+            journal.update(status='incomplete' if anchored else 'failed', error=repr(error),
+                           traceback=traceback.format_exc(), finished=time_utc())
             raise
         finally:
+            journal['wall_seconds'] = perf_counter() - begin
             rules.write(status, journal)
             rules.write(gatefile, gates)
-            finalize_p0(root, journal, execution, gates)
+            if anchored and journal['status'] != 'preflight_passed':
+                failed = execution['failed_row']
+                rows = [experiment.summary_row(row) for row in execution['rows'] + ([failed] if failed else [])]
+                report = dict(journal, phase=execution['operation'], case=execution['active_case'],
+                              preset=args.preset, pin=args.pin, gpu=gates.get('device'),
+                              gates=experiment.gate_summary(gates))
+                experiment.summarize(root, report, rows, cfg)
+            elif not anchored:
+                finalize_p0(root, journal, execution, gates)
     print('A161', journal['status'], root, flush=True)
 
 

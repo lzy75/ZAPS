@@ -158,8 +158,15 @@ def archived_regression():
     protocol.require(complete['status']=='complete' and complete['completed_cases']==complete['planned_cases']==20 and
                      cost['forwards']==7200 and cost['optimizer_backward_attempts']==240 and
                      cost['input_vjp_attempts']==cost['input_jvp_attempts']==0, 'A114 archive completion differs')
+    extensions = {'projects/utils/equal_nfe_feedback_runtime.py', 'projects/utils/shared_prefix_feedback_runtime.py'}
     for name, sha in evidence['matched_sources'].items():
-        file_id(PROJECTS.parent / name, sha)
+        if name in extensions:
+            import subprocess
+            original = subprocess.check_output(['git', 'show', f'e87e714d248b6ecb9594c745416c5fe967f31570:{name}'],
+                                               cwd=PROJECTS.parent)
+            protocol.require(hashlib.sha256(original).hexdigest() == sha, f'P0 ancestor source differs: {name}')
+        else:
+            file_id(PROJECTS.parent / name, sha)
     grid = evidence['grid'][::-1]
     for task, probe in evidence['replay_probes'].items():
         protocol.require(config(task) == a114.config(task), f'A114 configuration differs for {task}')
@@ -175,7 +182,8 @@ def archived_regression():
                          probe['arms'][ARMS[2]]['first_step']['scalar'],
                          f'A114 frozen initial Gram differs for {task}')
     return evidence, dict(status='passed', reference_manifest=manifest, source=file_id(EVIDENCE),
-        scope='Archived 00000 runs, counts, initial controller Gram and pinned implementation byte parity',
+        scope='Archived 00000 runs, counts, initial controller Gram and pinned P0 ancestor byte parity',
+        extended_sources={name: file_id(PROJECTS.parent / name) for name in sorted(extensions)},
         archived_commit=evidence['parent_archive'], execution_commit=evidence['parent_code'],
         forwards=0, optimizer_backwards=0)
 
@@ -367,12 +375,19 @@ def phase_counters(model, op):
     with clock.counters(model.model) as count, ExitStack() as stack:
         count.update(physical_vjp_attempts=0, physical_vjp_completed=0, physical_backend_forwards=0,
                      input_jvp_attempts=0, dwt_analysis=0, dwt_synthesis=0)
-        clock.count_operator(op, count)
+        base = getattr(op, 'base', op)
+        count['native_mapping_actions'] = 0
         physical = False
-        transpose, grad = op.transpose, torch.autograd.grad
+        forward, transpose, grad = op.H, base.transpose, torch.autograd.grad
+
+        def apply_forward(value):
+            if not physical:
+                count['base_H_actions'] += 1
+            return forward(value)
 
         def apply_transpose(value):
             nonlocal physical
+            count['base_adjoint_actions'] += 1
             physical = True
             try:
                 return transpose(value)
@@ -398,21 +413,24 @@ def phase_counters(model, op):
             count['input_jvp_attempts'] += 1
             raise RuntimeError('A114 suffix performed an unexpected input JVP')
 
-        stack.enter_context(patch.object(op, 'transpose', apply_transpose))
+        stack.enter_context(patch.object(op, 'H', apply_forward))
+        stack.enter_context(patch.object(base, 'transpose', apply_transpose))
+        if base is not op:
+            stack.enter_context(patch.object(op, 'transpose', counted(op.transpose, 'native_mapping_actions')))
         stack.enter_context(patch.object(torch.autograd, 'grad', autograd_grad))
         stack.enter_context(patch.object(torch.autograd.functional, 'jvp', reject_jvp))
         stack.enter_context(patch.object(torch.func, 'jvp', reject_jvp))
         for name in ('analysis', 'synthesis'):
             stack.enter_context(patch.object(OrthogonalDWT2D, name,
                                 counted(getattr(OrthogonalDWT2D, name), 'dwt_'+name)))
-        if hasattr(op, 'down_sample'):
+        if hasattr(base, 'down_sample'):
             def backend_call(*_):
                 count['physical_backend_forwards'] += 1
-            stack.callback(op.down_sample.register_forward_pre_hook(backend_call).remove)
+            stack.callback(base.down_sample.register_forward_pre_hook(backend_call).remove)
         yield count
 
 
-def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel=None):
+def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel=None, experiment=None):
     import torch
     from utils.diag_shared_prefix_feedback import rng_equal
     from utils.historical_ffhq_runtime import precision
@@ -420,18 +438,22 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
     y = payload['y'].to(model.device)
     sync = torch.cuda.synchronize if y.is_cuda else lambda: None
     mask = payload['mask']
-    grid = protocol.grid()[::-1]
+    grid = experiment.grid if experiment else protocol.grid()[::-1]
     counts, arms = {}, {}
-    proto = config(case['task'], size=truth.shape[-1])
+    proto = experiment.sampler if experiment else config(case['task'], size=truth.shape[-1])
     sr = case['task'] == 'super_resolution'
     art = {}
     record = folder / 'run.json'
     journal = dict(case=case, status='running', observation=observation_meta, counts=counts,
                    arms=arms, artifacts=art)
+    build = experiment.operator if experiment else operator
+    order = experiment.arms if experiment else ARMS
+    steps = len(grid)
     protocol.write(record, journal)
 
     def run_phase(name, operation, forwards, backwards):
-        op = operator(case, model.device, mask, size=truth.shape[-1], kernel=kernel)
+        journal['phase'] = name
+        op = build(case, model.device, mask, size=truth.shape[-1], kernel=kernel)
         try:
             with precision('LEGACY_IEEE') as prec, phase_counters(model, op) as count:
                 counts[name] = count
@@ -442,57 +464,69 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
         validate_counts(count, forwards, backwards, grid, sr)
         return result, seconds
 
-    # A114 injects protocol.config into the A102 runtime in the same way.
-    with patch.object(runtime.rules, 'configuration', lambda _task: proto):
-        prefix, prefix_seconds = run_phase('prefix', lambda op: runtime.train_prefix(model, op, y, case), 270, 9)
-        entry = prefix['entry']
-        protocol.require(entry['tau'].tolist() == grid[::-1] and
-                         all(math.isfinite(loss) for loss in prefix['losses']) and
-                         len(prefix['losses']) == 9 and prefix['nfe_counter'] == 270,
-                         'Invalid A114 prefix')
-        prefix_file = folder / 'prefix.pt'
-        torch.save(prefix, prefix_file)
-        art[prefix_file.name] = protocol.digest(prefix_file)
-        journal['pairing'] = dict(entry_cpu_rng=tensor_id(entry['cpu_rng']),
-            entry_cuda_rng=[tensor_id(state) for state in entry['cuda_rng']],
-            initial_noise=tensor_id(entry['initial']), prefix_artifact=art[prefix_file.name])
-        journal.update(prefix_seconds=prefix_seconds, prefix_losses=prefix['losses'])
-        final_rng, first_gram = None, None
-        for arm in ARMS:
-            (output, detail), seconds = run_phase(
-                arm, lambda op: runtime.run_suffix(model, op, y, case, arm, prefix), 30, 1)
-            updates = verify_trace(arm, detail['trace'], grid, observation_meta['effective_measurements'])
-            if detail['trace']:
-                scalar = detail['trace'][0]['scalar']
-                if first_gram is None:
-                    first_gram = scalar
-                elif sr:
-                    pair = sr_first_gram_pair(first_gram, scalar, observation_meta['effective_measurements'])
-                    journal['pairing']['sr_first_gram'] = pair
-                    protocol.write(record, journal)
-                    protocol.require(pair['status'] == 'passed', 'Initial SR scalar and direction Gram differ')
-                else:
-                    protocol.require(scalar == first_gram, 'Initial scalar and direction Gram differ')
-            if final_rng is None:
-                final_rng = detail['final_rng']
-            protocol.require(rng_equal(final_rng, detail['final_rng']), 'A114 suffix RNG differs across arms')
-            protocol.require(math.isfinite(detail['loss']), 'Nonfinite terminal observation loss')
-            start = perf_counter()
-            quality = metrics(output, truth)
-            metric_seconds = perf_counter()-start
-            trace_path = folder / f'{arm}_trace.json'
-            output_path = folder / f'{arm}.pt'
-            protocol.write(trace_path, detail['trace'])
-            torch.save(output, output_path)
-            art.update({p.name:protocol.digest(p) for p in (trace_path, output_path)})
-            arms[arm] = dict(metrics=quality, metric_seconds=metric_seconds, suffix_seconds=seconds,
-                method_equivalent_seconds=prefix_seconds+seconds, method_equivalent_forwards=300,
-                method_equivalent_optimizer_backwards=10, observation_mse=detail['loss'],
-                accepted_direction_steps=updates, original_module_counts=detail['module_counts'])
-            protocol.write(record, journal)
-            print('A161 P0 ARM', case['key'], arm, quality, flush=True)
-        journal['pairing'].update(final_cpu_rng=tensor_id(final_rng['cpu']),
-            final_cuda_rng=[tensor_id(state) for state in final_rng['cuda']])
-    journal['status'] = 'complete'
+    # Both stages use A102's native prefix and original suffix entry points.
+    prefix_check = experiment.check_prefix if experiment else None
+    prefix, prefix_seconds = run_phase('prefix', lambda op: runtime.train_prefix(
+        model, op, y, case, config=proto, check=prefix_check), 9 * steps, 9)
+    entry = prefix['entry']
+    protocol.require(entry['tau'].tolist() == grid[::-1] and
+                     all(math.isfinite(loss) for loss in prefix['losses']) and
+                     len(prefix['losses']) == 9 and prefix['nfe_counter'] == 9 * steps,
+                     'Invalid A114 prefix')
+    prefix_file = folder / 'prefix.pt'
+    torch.save(prefix, prefix_file)
+    art[prefix_file.name] = protocol.digest(prefix_file)
+    journal['pairing'] = dict(entry_cpu_rng=tensor_id(entry['cpu_rng']),
+        entry_cuda_rng=[tensor_id(state) for state in entry['cuda_rng']],
+        initial_noise=tensor_id(entry['initial']), prefix_artifact=art[prefix_file.name])
+    journal.update(prefix_seconds=prefix_seconds, prefix_losses=prefix['losses'])
+    if experiment:
+        journal['pairing']['parent_prefix_diagnostic'] = experiment.prefix_ready(prefix, counts['prefix'])
+    final_rng, first_gram = None, None
+    for arm in order:
+        native_arm = experiment.native_arm(arm) if experiment else arm
+        check_entry = experiment.check_suffix(prefix, y) if experiment else None
+        diagonal = experiment.diagonal(arm) if experiment else None
+        (output, detail), seconds = run_phase(
+            arm, lambda op: runtime.run_suffix(model, op, y, case, native_arm, prefix,
+                                               config=proto, check=check_entry, diagonal=diagonal), steps, 1)
+        updates = (experiment.verify_suffix(arm, detail['trace'], counts[arm], observation_meta)
+                   if experiment else verify_trace(arm, detail['trace'], grid, observation_meta['effective_measurements']))
+        if detail['trace']:
+            scalar = detail['trace'][0]['scalar']
+            if first_gram is None:
+                first_gram = scalar
+            elif sr:
+                pair = sr_first_gram_pair(first_gram, scalar, observation_meta['effective_measurements'])
+                journal['pairing']['sr_first_gram'] = pair
+                protocol.write(record, journal)
+                protocol.require(pair['status'] == 'passed', 'Initial SR scalar and direction Gram differ')
+            else:
+                protocol.require(scalar == first_gram, 'Initial scalar and direction Gram differ')
+        if final_rng is None:
+            final_rng = detail['final_rng']
+        protocol.require(rng_equal(final_rng, detail['final_rng']), 'A114 suffix RNG differs across arms')
+        protocol.require(math.isfinite(detail['loss']), 'Nonfinite terminal observation loss')
+        start = perf_counter()
+        quality = metrics(output, truth)
+        if experiment:
+            quality['physical_rmse'] = detail['physical_rmse']
+        metric_seconds = perf_counter()-start
+        trace_path = folder / f'{arm}_trace.json'
+        output_path = folder / f'{arm}.pt'
+        protocol.write(trace_path, detail['trace'])
+        torch.save(output, output_path)
+        art.update({p.name:protocol.digest(p) for p in (trace_path, output_path)})
+        arms[arm] = dict(metrics=quality, metric_seconds=metric_seconds, suffix_seconds=seconds,
+            method_equivalent_seconds=prefix_seconds+seconds, method_equivalent_forwards=300,
+            method_equivalent_optimizer_backwards=10, observation_mse=detail['loss'],
+            accepted_direction_steps=updates, original_module_counts=detail['module_counts'])
+        if experiment:
+            experiment.retain(arm, output, detail['trace'])
+        protocol.write(record, journal)
+        print('A161 P0 ARM', case['key'], arm, quality, flush=True)
+    journal['pairing'].update(final_cpu_rng=tensor_id(final_rng['cpu']),
+        final_cuda_rng=[tensor_id(state) for state in final_rng['cuda']])
+    journal.update(status='complete', phase='complete')
     protocol.write(record, journal)
     return journal
