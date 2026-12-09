@@ -43,11 +43,11 @@ def save(path, data):
 file_id, tensor_id = p0.file_id, p0.tensor_id
 
 
-def configured_cells(args, manifest):
+def configured_cells(args, manifest, presets=PRESETS):
     from PIL import Image
 
     cells = []
-    for dataset, task in PRESETS[args.preset]:
+    for dataset, task in presets[args.preset]:
         if dataset == 'imagenet':
             source = manifest[dataset]
             sampler = dict(protocol.config(task), img_size=256)
@@ -94,7 +94,7 @@ def operator_ledger(op, count):
     """Separate physical validation and observation work from method budgets."""
     import torch
 
-    count.update(H=0, Ht=0, backend_H=0, physical_vjp=0)
+    count.update(H=0, Ht=0, backend_H=0, physical_vjp=0, physical_vjp_completed=0)
     base = getattr(op, 'base', op)
 
     def counted(fn, key):
@@ -106,10 +106,18 @@ def operator_ledger(op, count):
     def backend(*_):
         count['backend_H'] += 1
 
+    grad = torch.autograd.grad
+
+    def physical_grad(*args, **kwargs):
+        count['physical_vjp'] += 1
+        result = grad(*args, **kwargs)
+        count['physical_vjp_completed'] += 1
+        return result
+
     with ExitStack() as stack:
         stack.enter_context(patch.object(op, 'H', counted(op.H, 'H')))
         stack.enter_context(patch.object(base, 'transpose', counted(base.transpose, 'Ht')))
-        stack.enter_context(patch.object(torch.autograd, 'grad', counted(torch.autograd.grad, 'physical_vjp')))
+        stack.enter_context(patch.object(torch.autograd, 'grad', physical_grad))
         if hasattr(base, 'down_sample'):
             stack.callback(base.down_sample.register_forward_pre_hook(backend).remove)
         yield
@@ -165,29 +173,54 @@ def store_observation(root, case, payload, meta):
     case['observation'] = dict(meta, artifact=file_id(path))
 
 
-def prepare(args, root, gates, execution, identity):
+def freeze_imagenet_observation(root, case, payload, obs, parent_root):
     import torch
+
+    parent = imagenet_artifacts(parent_root, case)
+    verify_parent_observation(obs, parent)
+    if 'observation' in parent:
+        archive = parent['observation']
+        saved = torch.load(file_id(archive['path'], archive['sha256'])['path'], map_location='cpu', weights_only=True)
+        require(isinstance(saved, dict) and saved.keys() == payload.keys(),
+                'A161 P0 archived ImageNet observation keys differ from frozen protocol')
+        for name, value in saved.items():
+            fingerprint = tensor_id(value) if value is not None else None
+            require(fingerprint == obs[name], f'A161 P0 archived ImageNet observation {name} differs from frozen protocol')
+        payload = saved
+    obs.update(origin='archive' if 'observation' in parent else 'CPU seeded FP32 regeneration',
+               archive=parent.get('observation'), parent_fingerprints=parent.get('observation_fingerprints'),
+               parent_fingerprint_source=parent.get('fingerprint_source'))
+    store_observation(root, case, payload, obs)
+
+
+def prepare(args, root, gates, execution, identity):
     from dataclasses import asdict
+
+    anchor = Anchor(float(os.getenv('A161_ANCHOR_DAMPING', '.1')), float(os.getenv('A161_ANCHOR_RADIUS', '.5')))
+    prepare_paired(args, root, gates, execution, identity, PRESETS, CARD, dict(anchor=asdict(anchor)))
+
+
+def prepare_paired(args, root, gates, execution, identity, presets, card, controls):
+    import torch
     from modules.diffusion_model import ImageNetDiffusionModel, FFHQDiffusionModel
     from modules.main_single import load_image_as_tensor
 
     execution['operation'] = 'cpu_preflight'
     require(os.environ.get('CUDA_VISIBLE_DEVICES') == '' and not torch.cuda.is_available(),
             'CPU preflight requires CUDA_VISIBLE_DEVICES empty')
-    anchor = Anchor(float(os.getenv('A161_ANCHOR_DAMPING', '.1')), float(os.getenv('A161_ANCHOR_RADIUS', '.5')))
     manifest = protocol.read(MANIFEST)
-    cells = configured_cells(args, manifest)
+    cells = configured_cells(args, manifest, presets)
     datasets = dict.fromkeys(cell['dataset'] for cell in cells)
     checkpoints = {key: file_id(getattr(args, key + '_checkpoint') or manifest[key]['checkpoint']['path'],
                                 manifest[key]['checkpoint']['sha256']) for key in datasets}
     evidence, gates['a114_regression'] = p0.archived_regression()
-    config = dict(code=identity, preset=args.preset, anchor=asdict(anchor), sigma=SIGMA, manifest=file_id(MANIFEST),
-                  card=file_id(CARD), cells=cells, checkpoints=checkpoints, model_library=p0.model_library(evidence),
+    config = dict(code=identity, preset=args.preset, **controls, sigma=SIGMA, manifest=file_id(MANIFEST),
+                  card=file_id(card), cells=cells, checkpoints=checkpoints, model_library=p0.model_library(evidence),
                   models=dict(imagenet=ImageNetDiffusionModel.MODEL_CONFIG, ffhq=FFHQDiffusionModel.MODEL_CONFIG),
                   imagenet_parent=str(args.imagenet_parent or manifest['imagenet']['root']),
                   software={name: metadata.version(name) for name in
                             ('torch','torchvision','lpips','scikit-image','numpy','Pillow','PyWavelets')})
-    shutil.copyfile(CARD, root/'experiment_card.md')
+    shutil.copyfile(card, root/'experiment_card.md')
     first_case = cells[0]['cases'][0]
     gates['metrics'] = p0.metric_gate(load_image_as_tensor(first_case['image']))
     gates['cpu_observations'] = {}
@@ -196,47 +229,48 @@ def prepare(args, root, gates, execution, identity):
         qualify = cell['cases'] if cell['dataset'] == 'imagenet' else cell['cases'][:1]
         for case in qualify:
             execution['active_case'] = case['key']
-            truth = load_image_as_tensor(case['image'])
-            with precision('LEGACY_IEEE'):
-                if cell['dataset'] == 'imagenet':
-                    payload, obs, gate = p0.observation(case, truth)
-                    parent = imagenet_artifacts(Path(config['imagenet_parent']), case)
-                    verify_parent_observation(obs, parent)
-                    if 'observation' in parent:
-                        archive = parent['observation']
-                        saved = torch.load(file_id(archive['path'], archive['sha256'])['path'],
-                                           map_location='cpu', weights_only=True)
-                        require(isinstance(saved, dict) and saved.keys() == payload.keys(),
-                                'A161 P0 archived ImageNet observation keys differ from frozen protocol')
-                        for name, value in saved.items():
-                            fingerprint = tensor_id(value) if value is not None else None
-                            require(fingerprint == obs[name],
-                                    f'A161 P0 archived ImageNet observation {name} differs from frozen protocol')
-                        payload = saved
-                    obs.update(origin='archive' if 'observation' in parent else 'CPU seeded FP32 regeneration',
-                               archive=parent.get('observation'),
-                               parent_fingerprints=parent.get('observation_fingerprints'),
-                               parent_fingerprint_source=parent.get('fingerprint_source'))
-                    store_observation(root, case, payload, obs)
-                else:
-                    archived = case.get('archived_observation')
-                    mask = None
-                    if archived and Path(archived['path']).is_file() and case['task'] == 'inpainting':
-                        location = file_id(archived['path'], archived['sha256'])['path']
-                        mask = torch.load(location, map_location='cpu', weights_only=True)['mask']
-                    op = runtime.make_operator(case, 'cpu', mask=mask, kernel=kernel)
-                    gate = p0.operator_gate(getattr(op, 'base', op), truth)
-            gate['ledger'] = dict(H=3 + int(cell['dataset'] == 'imagenet'), Ht=2,
-                                  backend_H=(6 + int(cell['dataset'] == 'imagenet'))
-                                  if case['task'] == 'super_resolution' else 0,
-                                  physical_vjp=gate['explicit_physical_vjp'])
-            gates['cpu_observations'][case['key']] = gate
+            record = gates['cpu_observations'][case['key']] = dict(status='running', ledger={})
+            try:
+                truth = load_image_as_tensor(case['image'])
+                with precision('LEGACY_IEEE'):
+                    if cell['dataset'] == 'imagenet':
+                        op = p0.operator(case, 'cpu', size=truth.shape[-1])
+                        with operator_ledger(op, record['ledger']):
+                            payload, obs, gate = p0.observation(case, truth, op=op)
+                        record.update(gate, operator_gate_status=gate['status'])
+                        freeze_imagenet_observation(root, case, payload, obs, Path(config['imagenet_parent']))
+                    else:
+                        archived = case.get('archived_observation')
+                        mask = None
+                        if archived and Path(archived['path']).is_file() and case['task'] == 'inpainting':
+                            location = file_id(archived['path'], archived['sha256'])['path']
+                            mask = torch.load(location, map_location='cpu', weights_only=True)['mask']
+                        op = runtime.make_operator(case, 'cpu', mask=mask, kernel=kernel)
+                        exact = getattr(op, 'base', op)
+                        with operator_ledger(exact, record['ledger']):
+                            gate = p0.operator_gate(exact, truth)
+                        record.update(gate, operator_gate_status=gate['status'])
+            except BaseException:
+                record.update(status='failed', cost_is_lower_bound=True)
+                raise
+            finally:
+                protocol.write(root/'gate.json', gates)
         for case in cell['cases']:
             frozen = case.get('archived_observation')
             if frozen and Path(frozen['path']).is_file():
                 file_id(frozen['path'], frozen['sha256'])
     execution['active_case'] = None
     save(root/'resolved_config.json', config)
+
+
+def sampler_adapter(cell, case, cfg, parent_prefix):
+    return runtime.PresetCase(cell, case, Anchor(**cfg['anchor']), parent_prefix)
+
+
+def verify_budget(rows, total):
+    require(len(rows) == 20 and total['forwards'] == total['forward_attempts'] == 7200 and
+            total['optimizer_backward_attempts'] == total['optimizer_backward_completed'] == 240 and
+            total['input_vjp_attempts'] == total['input_jvp_attempts'] == 0, 'Anchored preset budget differs')
 
 
 def imagenet_artifacts(root, case):
@@ -316,7 +350,8 @@ def gate_summary(gates):
     results = {}
     for key, gate in gates.get('target_operator_gates', {}).items():
         repeat = gate.get('sr_repeat', {})
-        results[key] = dict(status=gate['status'], cpu_target_H_error=gate.get('cpu_observation_relative_error'),
+        results[key] = dict(status=gate['status'], cost_is_lower_bound=gate.get('cost_is_lower_bound', False),
+                            cpu_target_H_error=gate.get('cpu_observation_relative_error'),
                             exact_adjoint=gate.get('exact_adjoint'), exact_calls=gate.get('exact_calls'),
                             agreement_calls=gate.get('agreement_calls'), observation_calls=gate['observation_calls'],
                             sr_repeat={name: val for name, val in repeat.items() if name in

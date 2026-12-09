@@ -238,7 +238,7 @@ def admitted(gpu, dataset):
     return dict(**info, torch_device=torch.cuda.get_device_name(0), **environment())
 
 
-def production_p0(args, root, cfg, gates, execution):
+def production_p0(args, root, cfg, gates, execution, experiment=None):
     """Run the same P0 target gates, model loader and shared-prefix sampler for both stages."""
     import torch
     from modules.diffusion_model import FFHQDiffusionModel, ImageNetDiffusionModel
@@ -247,23 +247,22 @@ def production_p0(args, root, cfg, gates, execution):
     from utils.diag_a152_dps_depth_confirmation import gpu_samples, timing_status
     from utils.historical_ffhq_runtime import precision
 
-    anchored = args.stage == 'anchor'
-    cells = cfg['cells'] if anchored else [dict(dataset='imagenet', cases=cfg['cases'])]
-    checkpoints = cfg['checkpoints'] if anchored else dict(imagenet=cfg['checkpoint'])
+    if experiment is None and args.stage == 'anchor':
+        from utils import diag_a161_scalar_anchor as experiment
+    paired = experiment is not None
+    cells = cfg['cells'] if paired else [dict(dataset='imagenet', cases=cfg['cases'])]
+    checkpoints = cfg['checkpoints'] if paired else dict(imagenet=cfg['checkpoint'])
     models = dict(imagenet=ImageNetDiffusionModel, ffhq=FFHQDiffusionModel)
-    samplers = cfg['models'] if anchored else dict(imagenet=cfg['model_config'])
+    samplers = cfg['models'] if paired else dict(imagenet=cfg['model_config'])
     rules.require(all(samplers[name] == models[name].MODEL_CONFIG for name in checkpoints) and
                   cfg['model_library'] == p0.model_library(rules.read(p0.EVIDENCE)),
                   'Model config or imported model library differs from CPU preflight')
-    if anchored:
+    if paired:
         from importlib.metadata import version
-        from utils import diag_a161_scalar_anchor as experiment
-        from utils.a161_anchor import Anchor
         rules.require(all(version(k) == v for k,v in cfg['software'].items()), 'CPU/GPU environments differ')
-        anchor = Anchor(**cfg['anchor'])
     execution.update(operation='target_admission', active_case=None)
     devices = {name: admitted(args.gpu, name) for name in checkpoints}
-    gates['device'] = devices if anchored else devices['imagenet']
+    gates['device'] = devices if paired else devices['imagenet']
     gpu_gates = gates.setdefault('target_operator_gates', {})
     rows = execution['rows']
     for asset in ('backbone', 'calibration'):
@@ -274,24 +273,24 @@ def production_p0(args, root, cfg, gates, execution):
         device = devices[dataset]
         todo = []
         for cell in (cell for cell in cells if cell['dataset'] == dataset):
-            kernel = experiment.load_kernel(cell['kernel']) if anchored else None
-            build = experiment.runtime.make_operator if anchored else p0.operator
+            kernel = experiment.load_kernel(cell['kernel']) if paired else None
+            build = experiment.runtime.make_operator if paired else p0.operator
             for index, case in enumerate(cell['cases']):
                 execution.update(operation='target_operator_gate', active_case=case['key'])
                 truth = load_image_as_tensor(p0.file_id(case['image'], case['image_sha256'])['path'])
                 target_gate = gpu_gates[case['key']] = dict(status='running', observation_calls={})
                 try:
                     with precision('LEGACY_IEEE'):
-                        if anchored and dataset == 'ffhq':
+                        if paired and dataset == 'ffhq':
                             tensors, meta = experiment.observation(case, truth, kernel, 'cuda:0',
                                                                     target_gate['observation_calls'])
                             experiment.store_observation(root, case, tensors, meta)
                         payload = checked_observation(case)
                         op = build(case, 'cuda:0', payload['mask'], kernel=kernel)
                         exact = getattr(op, 'base', op)
-                        full_gate = not anchored or index == 0
+                        full_gate = not paired or index == 0
                         if full_gate:
-                            if anchored:
+                            if paired:
                                 with experiment.operator_ledger(exact, target_gate.setdefault('exact_calls', {})):
                                     gate = p0.operator_gate(exact, truth.to('cuda:0'))
                                 target_gate['exact_adjoint'] = gate
@@ -299,7 +298,7 @@ def production_p0(args, root, cfg, gates, execution):
                                 gate = p0.operator_gate(exact, truth.to('cuda:0'))
                                 target_gate.update(gate)
                         if dataset == 'imagenet':
-                            if anchored:
+                            if paired:
                                 with experiment.operator_ledger(exact, target_gate.setdefault('agreement_calls', {})):
                                     comparison = exact.H(truth.to('cuda:0')).cpu()
                             else:
@@ -313,7 +312,7 @@ def production_p0(args, root, cfg, gates, execution):
                             p0.sr_repeat_adjoint_gate(exact, residual, repeat)
                     target_gate['status'] = 'passed'
                 except BaseException:
-                    target_gate['status'] = 'failed'
+                    target_gate.update(status='failed', cost_is_lower_bound=True)
                     raise
                 finally:
                     rules.write(root/'gate.json', gates)
@@ -321,7 +320,7 @@ def production_p0(args, root, cfg, gates, execution):
                 if folder.exists():
                     execution['operation'] = 'verify_saved_case'
                     row = rules.read(folder/'run.json')
-                    rules.require(not anchored, 'Anchored runs do not overwrite previous attempts')
+                    rules.require(not paired, 'Paired runs do not overwrite previous attempts')
                     verify_outputs(row, cfg, case, folder)
                     rows.append(row)
                 else:
@@ -341,11 +340,10 @@ def production_p0(args, root, cfg, gates, execution):
                 start = perf_counter()
                 try:
                     adapter = None
-                    if anchored:
+                    if paired:
                         previous = (experiment.imagenet_artifacts(Path(cfg['imagenet_parent']), case)
                                     if dataset == 'imagenet' and index == 0 else {})
-                        adapter = experiment.runtime.PresetCase(cell, case, anchor,
-                                                               previous.get('prefix', {}).get('path'))
+                        adapter = experiment.sampler_adapter(cell, case, cfg, previous.get('prefix', {}).get('path'))
                         torch.cuda.reset_peak_memory_stats()
                     with gpu_samples(device['uuid']) as samples:
                         row = p0.sample_case(case, folder, load_image_as_tensor(case['image']),
@@ -353,7 +351,7 @@ def production_p0(args, root, cfg, gates, execution):
                                              kernel=kernel, experiment=adapter)
                     row.update(device_uuid=device['uuid'], device_environment=device,
                                gpu_samples=samples, timing_status=timing_status(samples))
-                    if anchored:
+                    if paired:
                         row.update(traces=adapter.traces, wall_seconds=perf_counter()-start,
                                    gpu_peak_allocated_bytes=torch.cuda.max_memory_allocated(),
                                    gpu_peak_reserved_bytes=torch.cuda.max_memory_reserved(),
@@ -371,25 +369,21 @@ def production_p0(args, root, cfg, gates, execution):
                     raise
                 rows.append(row)
                 execution['operation'] = 'record_progress'
-                if not anchored:
+                if not paired:
                     p0_report(root, cfg, rows)
         del model
         gc.collect()
         torch.cuda.empty_cache()
     execution.update(operation='verify_budget', active_case=None)
-    if anchored:
-        total = attempt_cost(rows)
-        rules.require(len(rows) == 20 and total['forwards'] == total['forward_attempts'] == 7200 and
-                      total['optimizer_backward_attempts'] == total['optimizer_backward_completed'] == 240 and
-                      total['input_vjp_attempts'] == total['input_jvp_attempts'] == 0,
-                      'Anchored preset budget differs')
+    if paired:
+        experiment.verify_budget(rows, attempt_cost(rows))
     else:
         p0_report(root, cfg, rows)
 
 
 def parser():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('stage', choices=('p0','anchor'))
+    ap.add_argument('stage', choices=('p0','anchor','sr-diag-k248'))
     ap.add_argument('phase', choices=('preflight','run'))
     ap.add_argument('--root', type=Path, required=True, help=f'Run directory under {DEFAULT_ROOT}')
     ap.add_argument('--gpu')
@@ -410,16 +404,18 @@ def main():
     args = parser().parse_args()
     stage_dir = args.stage
     parent = args.root.resolve()
-    anchored = stage_dir == 'anchor'
-    if anchored:
+    paired = stage_dir != 'p0'
+    if stage_dir == 'anchor':
         from utils import diag_a161_scalar_anchor as experiment
-    root = parent if anchored else parent/stage_dir
+    elif stage_dir == 'sr-diag-k248':
+        from utils import diag_a161_sr_diag_k248 as experiment
+    root = parent if paired else parent/stage_dir
     parent.mkdir(parents=True, exist_ok=True)
     with exclusive(parent/f'{stage_dir}.lock'):
         status = root/'status.json'
         gatefile = root/'gate.json'
         if args.phase=='preflight':
-            if anchored:
+            if paired:
                 rules.require(not status.exists(), 'Use a fresh result directory')
             else:
                 root.mkdir()
@@ -427,7 +423,7 @@ def main():
         else:
             gates = rules.read(gatefile)
             previous = rules.read(status)
-            allowed = ('preflight_passed',) if anchored else ('preflight_passed','complete')
+            allowed = ('preflight_passed',) if paired else ('preflight_passed','complete')
             rules.require(gates.get('preflight')=='passed' and previous['status'] in allowed,
                           'Preflight or previous production failed. Preserve it and choose a new run ID.')
         journal = dict(experiment='A161', stage=args.stage, phase=args.phase,
@@ -439,9 +435,11 @@ def main():
         try:
             identity = code_identity()
             print(f'A161 {args.stage.upper()} {args.phase.upper()} {root}', flush=True)
-            if anchored:
-                rules.require(args.pin == identity['commit'], 'Anchored execution requires the fixed reviewed SHA')
-            if args.phase=='preflight' and anchored:
+            if paired:
+                rules.require(args.pin == identity['commit'], 'Paired execution requires the fixed reviewed SHA')
+            if stage_dir == 'sr-diag-k248':
+                experiment.validate_identity(args, identity, git)
+            if args.phase=='preflight' and paired:
                 experiment.prepare(args, root, gates, execution, identity)
                 journal['config_sha256'] = rules.digest(root/'resolved_config.json')
             elif args.phase=='preflight':
@@ -452,7 +450,7 @@ def main():
             else:
                 cfg = rules.read(root/'resolved_config.json')
                 rules.require(cfg['code']==identity, 'Frozen executable identity changed')
-                if anchored:
+                if paired:
                     rules.require(cfg['preset'] == args.preset and
                                   rules.digest(root/'resolved_config.json') == previous['config_sha256'],
                                   'Frozen preset or configuration changed after CPU preflight')
@@ -466,28 +464,31 @@ def main():
                         verify_outputs(row, cfg, case, folder)
                         execution['rows'].append(row)
                 else:
-                    production_p0(args, root, cfg, gates, execution)
+                    if paired:
+                        production_p0(args, root, cfg, gates, execution, experiment)
+                    else:
+                        production_p0(args, root, cfg, gates, execution)
             gates['status'] = 'passed'
             gates[args.phase] = 'passed'
             journal.update(status='preflight_passed' if args.phase=='preflight' else 'complete', finished=time_utc())
         except BaseException as error:
             gates.update(status='failed', error=repr(error))
             gates[args.phase] = 'failed'
-            journal.update(status='incomplete' if anchored else 'failed', error=repr(error),
+            journal.update(status='incomplete' if paired else 'failed', error=repr(error),
                            traceback=traceback.format_exc(), finished=time_utc())
             raise
         finally:
             journal['wall_seconds'] = perf_counter() - begin
             rules.write(status, journal)
             rules.write(gatefile, gates)
-            if anchored and journal['status'] != 'preflight_passed':
+            if paired and journal['status'] != 'preflight_passed':
                 failed = execution['failed_row']
                 rows = [experiment.summary_row(row) for row in execution['rows'] + ([failed] if failed else [])]
                 report = dict(journal, phase=execution['operation'], case=execution['active_case'],
                               preset=args.preset, pin=args.pin, gpu=gates.get('device'),
                               gates=experiment.gate_summary(gates))
                 experiment.summarize(root, report, rows, cfg)
-            elif not anchored:
+            elif not paired:
                 finalize_p0(root, journal, execution, gates)
     print('A161', journal['status'], root, flush=True)
 

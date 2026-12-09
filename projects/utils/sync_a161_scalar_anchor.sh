@@ -2,10 +2,11 @@
 # Publish a new append-only run directory using a detached index in a temporary repository.
 (
     set -euo pipefail
-    unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY
+    unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY no_proxy NO_PROXY
+    unset GIT_CONFIG_PARAMETERS GIT_PROXY_COMMAND
     export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=http.proxy GIT_CONFIG_VALUE_0= GIT_CONFIG_KEY_1=https.proxy GIT_CONFIG_VALUE_1=
     export GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
-    export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10 -o ConnectionAttempts=1'
+    export GIT_SSH_COMMAND='ssh -o BatchMode=yes -o ConnectTimeout=10 -o ConnectionAttempts=1 -o ProxyCommand=none -o ProxyJump=none'
 
     run=$(cd -- "${1:?result directory required}" && pwd -P)
     run_id=${run##*/}
@@ -17,7 +18,22 @@
         exit 64
     fi
     ref=refs/heads/results/latest-sync
-    destination=synced_results/diag_a161_scalar_anchor/$run_id
+    case ${2:-anchor} in
+        anchor)
+            study=diag_a161_scalar_anchor
+            title='scalar-anchored K1'
+            representatives=(imagenet_super_resolution_00000 ffhq_super_resolution_00020 ffhq_inpainting_00020 ffhq_motion_deblur_00020)
+            arms=(scalar K1 anchored_K1)
+            ;;
+        sr-diag-k248)
+            study=diag_a161_sr_diag_k248
+            title='ImageNet SR physical depth'
+            representatives=(imagenet_super_resolution_00000)
+            arms=(scalar K2 K4 K8)
+            ;;
+        *) exit 64 ;;
+    esac
+    destination=synced_results/$study/$run_id
     scratch=$(mktemp -d)
     trap 'rm -rf -- "$scratch"' EXIT
     if git -C "$source_repo" rev-parse --git-dir >/dev/null 2>&1; then
@@ -36,8 +52,8 @@
         fi
     done
     [[ ${#files[@]} -ge 2 && -f $destination/SUMMARY.txt && -f $destination/summary.json ]]
-    for cell in imagenet_super_resolution_00000 ffhq_super_resolution_00020 ffhq_inpainting_00020 ffhq_motion_deblur_00020; do
-        for arm in scalar K1 anchored_K1; do
+    for cell in "${representatives[@]}"; do
+        for arm in "${arms[@]}"; do
             name=representative/${cell}_${arm}.png
             if [[ -f $run/$name && ! -L $run/$name ]]; then
                 cp -- "$run/$name" "$destination/$name"
@@ -69,7 +85,7 @@
             git -c core.autocrlf=false add -f -- "${files[@]}"
             tree=$(git write-tree)
             commit=$(git -c user.name='ZAPS experiment sync' -c user.email='zaps-results@users.noreply.github.com' \
-                commit-tree "$tree" -p "$parent" -m "Archive A161 scalar-anchored K1 $run_id")
+                commit-tree "$tree" -p "$parent" -m "Archive A161 $title $run_id")
             if timeout -k 5 "$sync_timeout" git -c http.version=HTTP/1.1 -c http.https://github.com/lzy75/ZAPS.git.proxy= \
                 push --progress "$transport" "$commit:$ref"; then
                 printf 'A161 published %s at %s\n' "$destination" "$commit"

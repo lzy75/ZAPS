@@ -324,11 +324,19 @@ class ScalarAnchorTests(unittest.TestCase):
                             with self.assertRaisesRegex(ValueError, rf'archived ImageNet observation.*\b{mismatch}\b'):
                                 driver.prepare(args, run, gates, execution, {})
                             self.assertFalse((run/'observations').exists())
+                            failed = json.loads((run/'gate.json').read_text())['cpu_observations'][case['key']]
+                            self.assertEqual(failed['status'], 'failed')
+                            self.assertEqual(failed['operator_gate_status'], 'passed')
+                            self.assertTrue(failed['cost_is_lower_bound'])
+                            self.assertEqual(failed['ledger'], dict(H=4, Ht=2, backend_H=7, physical_vjp=4,
+                                                                    physical_vjp_completed=4))
                             continue
                         driver.prepare(args, run, gates, execution, {})
 
                     self.assertIsNone(execution['active_case'])
                     self.assertIn(case['key'], gates['cpu_observations'])
+                    self.assertEqual(gates['cpu_observations'][case['key']]['ledger'],
+                                     dict(H=4, Ht=2, backend_H=7, physical_vjp=4, physical_vjp_completed=4))
                     config = json.loads((run/'resolved_config.json').read_text())
                     frozen = config['cells'][0]['cases'][0]
                     self.assertEqual(frozen['observation']['origin'], 'archive')
@@ -337,6 +345,15 @@ class ScalarAnchorTests(unittest.TestCase):
                     self.assertIsNone(reloaded['mask'])
                     for name in ('y', 'mean', 'standard_noise'):
                         self.assertTrue(torch.equal(reloaded[name], rebuilt[name]))
+
+    def test_offline_probe_keeps_attempt_when_physical_vjp_raises(self):
+        op = p0.operator(dict(task='super_resolution'), 'cpu', size=32)
+        ledger = {}
+        with patch('torch.autograd.grad', side_effect=ValueError('injected physical VJP failure')), \
+                driver.operator_ledger(op, ledger):
+            with self.assertRaisesRegex(ValueError, 'injected physical VJP failure'):
+                p0.operator_gate(op, torch.zeros((1, 3, 32, 32)))
+        self.assertEqual(ledger, dict(H=1, Ht=1, backend_H=2, physical_vjp=1, physical_vjp_completed=0))
 
     def test_failed_preflight_is_explicit_and_writes_header_only_csv(self):
         with tempfile.TemporaryDirectory() as root:

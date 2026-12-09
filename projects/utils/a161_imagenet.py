@@ -297,9 +297,10 @@ def sr_repeat_adjoint_gate(op, residual, report):
         report['seconds'] = perf_counter()-start
 
 
-def observation(case, truth):
+def observation(case, truth, *, op=None):
     import torch
-    op = operator(case, 'cpu', size=truth.shape[-1])
+    if op is None:
+        op = operator(case, 'cpu', size=truth.shape[-1])
     with torch.no_grad():
         mean = op.H(truth)
         gen = torch.Generator(device='cpu').manual_seed(case['measurement_seed'])
@@ -478,7 +479,8 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
     art[prefix_file.name] = protocol.digest(prefix_file)
     journal['pairing'] = dict(entry_cpu_rng=tensor_id(entry['cpu_rng']),
         entry_cuda_rng=[tensor_id(state) for state in entry['cuda_rng']],
-        initial_noise=tensor_id(entry['initial']), prefix_artifact=art[prefix_file.name])
+        initial_noise=tensor_id(entry['initial']), prefix_artifact=art[prefix_file.name],
+        arm_order=list(order))
     journal.update(prefix_seconds=prefix_seconds, prefix_losses=prefix['losses'])
     if experiment:
         journal['pairing']['parent_prefix_diagnostic'] = experiment.prefix_ready(prefix, counts['prefix'])
@@ -496,16 +498,24 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
             scalar = detail['trace'][0]['scalar']
             if first_gram is None:
                 first_gram = scalar
+                journal['pairing']['first_gram_reference'] = arm
             elif sr:
                 pair = sr_first_gram_pair(first_gram, scalar, observation_meta['effective_measurements'])
                 journal['pairing']['sr_first_gram'] = pair
+                journal['pairing'].setdefault('sr_first_gram_by_arm', {})[arm] = pair
                 protocol.write(record, journal)
                 protocol.require(pair['status'] == 'passed', 'Initial SR scalar and direction Gram differ')
             else:
                 protocol.require(scalar == first_gram, 'Initial scalar and direction Gram differ')
         if final_rng is None:
             final_rng = detail['final_rng']
-        protocol.require(rng_equal(final_rng, detail['final_rng']), 'A114 suffix RNG differs across arms')
+        same_rng = rng_equal(final_rng, detail['final_rng'])
+        journal['pairing'].setdefault('suffix_rng_by_arm', {})[arm] = dict(
+            matched=same_rng, cpu=tensor_id(detail['final_rng']['cpu']),
+            cuda=[tensor_id(state) for state in detail['final_rng']['cuda']])
+        if not same_rng:
+            protocol.write(record, journal)
+            raise ValueError('A114 suffix RNG differs across arms')
         protocol.require(math.isfinite(detail['loss']), 'Nonfinite terminal observation loss')
         start = perf_counter()
         quality = metrics(output, truth)
