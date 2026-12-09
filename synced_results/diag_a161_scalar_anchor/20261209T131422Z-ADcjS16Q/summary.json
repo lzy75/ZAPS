@@ -1,0 +1,66 @@
+{
+  "experiment": "A161",
+  "stage": "anchor",
+  "phase": "cpu_preflight",
+  "started": "2026-12-09T13:14:35.987055+00:00",
+  "status": "incomplete",
+  "error": "AttributeError(\"'NoneType' object has no attribute 'detach'\")",
+  "traceback": "Traceback (most recent call last):\n  File \"/data0/lzy/tmp/tmp.1aEWTb8Zb4/worktree/projects/utils/diag_a161_paper_table_completion.py\", line 445, in main\n    experiment.prepare(args, root, gates, execution, identity)\n  File \"/data0/lzy/tmp/tmp.1aEWTb8Zb4/worktree/projects/utils/diag_a161_scalar_anchor.py\", line 208, in prepare\n    require(set(saved) == set(payload) and all(tensor_id(saved[k]) == tensor_id(payload[k])\n                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/data0/lzy/tmp/tmp.1aEWTb8Zb4/worktree/projects/utils/diag_a161_scalar_anchor.py\", line 208, in <genexpr>\n    require(set(saved) == set(payload) and all(tensor_id(saved[k]) == tensor_id(payload[k])\n                                               ^^^^^^^^^^^^^^^^^^^\n  File \"/data0/lzy/tmp/tmp.1aEWTb8Zb4/worktree/projects/utils/a161_imagenet.py\", line 53, in tensor_id\n    array = value.detach().cpu().contiguous().numpy()\n            ^^^^^^^^^^^^\nAttributeError: 'NoneType' object has no attribute 'detach'\n",
+  "finished": "2026-12-09T13:14:47.271297+00:00",
+  "wall_seconds": 11.28385979309678,
+  "case": "imagenet_super_resolution_00000_s1000",
+  "preset": "sr",
+  "pin": "55b1db1051da084f336decf682dd0de96f56775e",
+  "gpu": null,
+  "gates": {
+    "cpu": {},
+    "target": {}
+  },
+  "completed_cases": 0,
+  "planned_cases": 20,
+  "groups": {},
+  "frozen_anchor": null,
+  "study_identity": {
+    "code": null,
+    "anchor": null,
+    "sigma": null,
+    "manifest": null,
+    "software": null
+  },
+  "total_experiment_seconds": 11.28385979309678,
+  "sampling_totals": {
+    "base_H_actions": 0,
+    "base_adjoint_actions": 0,
+    "native_mapping_actions": 0,
+    "physical_backend_forwards": 0,
+    "physical_vjp_attempts": 0,
+    "physical_vjp_completed": 0,
+    "dwt_analysis": 0,
+    "dwt_synthesis": 0,
+    "forwards": 0,
+    "forward_attempts": 0,
+    "optimizer_backward_attempts": 0,
+    "optimizer_backward_completed": 0,
+    "input_vjp_attempts": 0,
+    "input_jvp_attempts": 0
+  },
+  "failures": [],
+  "offline_operator_calls": {
+    "H": 0,
+    "Ht": 0,
+    "physical_vjp": 0,
+    "backend_H": 0
+  },
+  "configured_per_method": {
+    "forwards": 300,
+    "optimizer_backwards": 10
+  },
+  "configured_per_preset": {
+    "forwards": 7200,
+    "optimizer_backwards": 240
+  },
+  "replay": {},
+  "gpu_peak_allocated_bytes": 0,
+  "gpu_peak_reserved_bytes": 0,
+  "preset_screen": "incomplete"
+}
