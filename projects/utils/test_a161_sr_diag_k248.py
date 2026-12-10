@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from PIL import Image
 import torch
 
 from utils import a161_imagenet as p0
@@ -13,7 +14,7 @@ from utils import a161_sr_diag_k248 as depth
 from utils import diag_a161_paper_table_completion as runner
 from utils import diag_a161_sr_diag_k248 as driver
 from utils import equal_nfe_feedback_runtime as closed
-from utils.test_a161_scalar_anchor import harness
+from utils.test_a161_scalar_anchor import Network, harness
 
 
 def controls():
@@ -315,6 +316,99 @@ class PhysicalDepthTests(unittest.TestCase):
                              ('incomplete', 'target_admission', 0))
             self.assertTrue(summary['costs_are_lower_bounds'])
             self.assertIn('synthetic admission failure', (root/'SUMMARY.txt').read_text())
+
+    def test_production_entry_completes_real_sr_depth_driver_on_cpu(self):
+        from modules import main_single
+        from modules.diffusion_model import ImageNetDiffusionModel
+        from utils import diag_a152_dps_depth_confirmation as timing
+
+        size = 16
+        task = 'super_resolution'
+        pin = runner.git('rev-parse', 'HEAD')
+        identity = dict(commit=pin, tree=runner.git('rev-parse', 'HEAD^{tree}'), baseline=runner.BASE)
+        driver.validate_identity(SimpleNamespace(preset='sr'), identity, runner.git)
+        quality = dict(psnr=20., ssim=.5, lpips=.2, raw_mse=.04)
+        load_image = main_single.load_image_as_tensor
+        init_model = ImageNetDiffusionModel.__init__
+        build_operator = driver.runtime.make_operator
+        tensor_to = torch.Tensor.to
+
+        def load_small_image(path):
+            return load_image(path, (size, size))
+
+        def init_cpu_model(model, ckpt_path, device):
+            self.assertEqual(device, 'cuda:0')
+            init_model(model, ckpt_path, 'cpu')
+
+        def cpu_operator(case, device, mask=None, size=size, kernel=None):
+            return build_operator(case, 'cpu' if device == 'cuda:0' else device,
+                                  mask=mask, size=size, kernel=kernel)
+
+        def cpu_tensor(tensor, *args, **kwargs):
+            if args and isinstance(args[0], str) and args[0] == 'cuda:0':
+                args = ('cpu', *args[1:])
+            return tensor_to(tensor, *args, **kwargs)
+
+        network = Network()
+        network.register_parameter('weight', torch.nn.Parameter(torch.tensor(1.)))
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            asset = root/'fixture.png'
+            Image.frombytes('RGB', (size, size), bytes(range(size * size)) * 3).save(asset)
+            fingerprint = p0.file_id(asset)
+            truth = load_small_image(asset)
+            mean = build_operator(dict(dataset='imagenet', task=task), 'cpu', size=size).H(truth)
+            noise = torch.randn(mean.shape, generator=torch.Generator().manual_seed(161))
+            payload = dict(y=mean + .05 * noise, mean=mean, mask=None, standard_noise=noise)
+            meta = {name: p0.tensor_id(value) if value is not None else None for name, value in payload.items()}
+            meta.update(effective_measurements=mean.numel(), origin='fixture', archive=None, parent_fingerprints=None)
+            cases = []
+            for image_id in driver.IMAGES:
+                case = dict(dataset='imagenet', task=task, image_id=image_id, seed=1000 + int(image_id),
+                            key=f'imagenet_{task}_{image_id}', image=fingerprint['path'],
+                            image_sha256=fingerprint['sha256'], grid=runner.rules.grid()[::-1], sigma=.05)
+                driver.paired_runner.store_observation(root, case, payload, meta)
+                cases.append(case)
+            cell = dict(dataset='imagenet', name=f'imagenet_{task}', cases=cases, kernel=None,
+                        sampler=p0.config(task, size=size), replay={'scalar': quality})
+            config = dict(code=identity, preset='sr', cells=[cell], checkpoints={'imagenet': fingerprint},
+                          models={'imagenet': ImageNetDiffusionModel.MODEL_CONFIG}, model_library={},
+                          software={'torch': str(torch.__version__)}, imagenet_parent=str(root/'parent'),
+                          arms=list(driver.ARMS), caps=driver.CAPS, projected_gradient_rtol=depth.GRAD_RTOL)
+            config_path = root/'resolved_config.json'
+            runner.rules.write(config_path, config)
+            runner.rules.write(root/'status.json', dict(status='preflight_passed', wall_seconds=1.,
+                                                       config_sha256=runner.rules.digest(config_path)))
+            runner.rules.write(root/'gate.json', dict(preflight='passed',
+                               metrics=dict(backbone=fingerprint, calibration=fingerprint)))
+            argv = ['entry', 'sr-diag-k248', 'run', '--root', folder, '--pin', pin, '--gpu', '1']
+            with (
+                patch('sys.argv', argv),
+                patch.object(runner, 'code_identity', return_value=dict(identity)),
+                patch.object(runner, 'admitted', return_value={'uuid': 'fixture-gpu'}) as admission,
+                patch.object(main_single, 'load_image_as_tensor', side_effect=load_small_image),
+                patch.object(p0, 'model_library', return_value={}),
+                patch.object(p0, 'metrics', side_effect=lambda *_: dict(quality)),
+                patch.object(driver.runtime, 'make_operator', side_effect=cpu_operator),
+                patch.object(ImageNetDiffusionModel, '__init__', init_cpu_model),
+                patch.object(ImageNetDiffusionModel, '_load_model', return_value=network),
+                patch.object(torch.Tensor, 'to', cpu_tensor),
+                patch.multiple(torch.cuda, reset_peak_memory_stats=lambda: None, empty_cache=lambda: None,
+                               max_memory_allocated=lambda: 0, max_memory_reserved=lambda: 0,
+                               get_rng_state_all=lambda: []),
+                patch.object(timing, 'foreign_gpu_pids', return_value=[]),
+            ):
+                runner.main()
+            admission.assert_called_once_with('1', 'imagenet')
+            report = runner.rules.read(root/'summary.json')
+            self.assertEqual((report['status'], report['completed_cases'], report['phase']),
+                             ('complete', 10, 'verify_budget'))
+            self.assertEqual(report['sampling_totals']['forwards'], 3900)
+            self.assertEqual(report['sampling_totals']['optimizer_backward_completed'], 130)
+            self.assertEqual(tuple(report['offline_operator_totals']['target'].values()), (13, 42, 56, 44, 44))
+            self.assertTrue(report['first_scalar_replay']['00000']['results']['scalar']['passed'])
+            self.assertEqual(len(list((root/'representative').glob('*.png'))), 4)
+            self.assertEqual(len((root/'paired_per_image.csv').read_text().splitlines()), 11)
 
     def test_offline_totals_include_completed_and_failed_gate_attempts(self):
         probe = dict(H=3, Ht=2, backend_H=6, physical_vjp=4, physical_vjp_completed=4)

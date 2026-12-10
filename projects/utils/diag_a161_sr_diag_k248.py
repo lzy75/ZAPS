@@ -26,6 +26,7 @@ COMPARISONS = tuple((candidate, reference) for reference, candidate in combinati
 require = paired_runner.require
 summary_row = paired_runner.summary_row
 load_kernel, imagenet_artifacts = paired_runner.load_kernel, paired_runner.imagenet_artifacts
+operator_ledger = paired_runner.operator_ledger
 
 
 def validate_identity(args, identity, git):
