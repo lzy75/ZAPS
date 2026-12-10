@@ -200,7 +200,8 @@ def prepare(args, root, gates, execution, identity):
     prepare_paired(args, root, gates, execution, identity, PRESETS, CARD, dict(anchor=asdict(anchor)))
 
 
-def prepare_paired(args, root, gates, execution, identity, presets, card, controls):
+def prepare_paired(args, root, gates, execution, identity, presets, card, controls, *,
+                   configure=None, imagenet_observer=None, extra_packages=()):
     import torch
     from modules.diffusion_model import ImageNetDiffusionModel, FFHQDiffusionModel
     from modules.main_single import load_image_as_tensor
@@ -209,7 +210,7 @@ def prepare_paired(args, root, gates, execution, identity, presets, card, contro
     require(os.environ.get('CUDA_VISIBLE_DEVICES') == '' and not torch.cuda.is_available(),
             'CPU preflight requires CUDA_VISIBLE_DEVICES empty')
     manifest = protocol.read(MANIFEST)
-    cells = configured_cells(args, manifest, presets)
+    cells = (configure or configured_cells)(args, manifest, presets)
     datasets = dict.fromkeys(cell['dataset'] for cell in cells)
     checkpoints = {key: file_id(getattr(args, key + '_checkpoint') or manifest[key]['checkpoint']['path'],
                                 manifest[key]['checkpoint']['sha256']) for key in datasets}
@@ -219,7 +220,8 @@ def prepare_paired(args, root, gates, execution, identity, presets, card, contro
                   models=dict(imagenet=ImageNetDiffusionModel.MODEL_CONFIG, ffhq=FFHQDiffusionModel.MODEL_CONFIG),
                   imagenet_parent=str(args.imagenet_parent or manifest['imagenet']['root']),
                   software={name: metadata.version(name) for name in
-                            ('torch','torchvision','lpips','scikit-image','numpy','Pillow','PyWavelets')})
+                            ('torch','torchvision','lpips','scikit-image','numpy','Pillow','PyWavelets',
+                             *extra_packages)})
     shutil.copyfile(card, root/'experiment_card.md')
     first_case = cells[0]['cases'][0]
     gates['metrics'] = p0.metric_gate(load_image_as_tensor(first_case['image']))
@@ -234,11 +236,17 @@ def prepare_paired(args, root, gates, execution, identity, presets, card, contro
                 truth = load_image_as_tensor(case['image'])
                 with precision('LEGACY_IEEE'):
                     if cell['dataset'] == 'imagenet':
-                        op = p0.operator(case, 'cpu', size=truth.shape[-1])
+                        op = p0.operator(case, 'cpu', size=truth.shape[-1], kernel=kernel)
                         with operator_ledger(op, record['ledger']):
-                            payload, obs, gate = p0.observation(case, truth, op=op)
+                            if imagenet_observer is None:
+                                payload, obs, gate = p0.observation(case, truth, op=op)
+                            else:
+                                payload, obs, gate = imagenet_observer(case, truth, op=op)
                         record.update(gate, operator_gate_status=gate['status'])
-                        freeze_imagenet_observation(root, case, payload, obs, Path(config['imagenet_parent']))
+                        if imagenet_observer is not None and case.get('frozen_y_archive'):
+                            store_observation(root, case, payload, obs)
+                        else:
+                            freeze_imagenet_observation(root, case, payload, obs, Path(config['imagenet_parent']))
                     else:
                         archived = case.get('archived_observation')
                         mask = None

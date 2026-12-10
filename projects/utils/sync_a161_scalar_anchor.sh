@@ -18,6 +18,7 @@
         exit 64
     fi
     ref=refs/heads/results/latest-sync
+    experiment=A161
     case ${2:-anchor} in
         anchor)
             study=diag_a161_scalar_anchor
@@ -30,6 +31,13 @@
             title='ImageNet SR physical depth'
             representatives=(imagenet_super_resolution_00000)
             arms=(scalar K2 K4 K8)
+            ;;
+        anchored-subband)
+            experiment=A162
+            study=diag_a162_anchored_subband
+            title='ImageNet anchored subband'
+            representatives=(imagenet_super_resolution_00000 imagenet_motion_deblur_00000)
+            arms=(scalar K1 subband)
             ;;
         *) exit 64 ;;
     esac
@@ -85,7 +93,7 @@
             git -c core.autocrlf=false add -f -- "${files[@]}"
             tree=$(git write-tree)
             commit=$(git -c user.name='ZAPS experiment sync' -c user.email='zaps-results@users.noreply.github.com' \
-                commit-tree "$tree" -p "$parent" -m "Archive A161 $title $run_id")
+                commit-tree "$tree" -p "$parent" -m "Archive $experiment $title $run_id")
             if timeout -k 5 "$sync_timeout" git -c http.version=HTTP/1.1 -c http.https://github.com/lzy75/ZAPS.git.proxy= \
                 push --progress "$transport" "$commit:$ref"; then
                 printf 'A161 published %s at %s\n' "$destination" "$commit"

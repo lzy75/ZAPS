@@ -41,7 +41,7 @@ def train_prefix(model, operator, y, case, *, config=None, check=None):
                 losses=losses, nfe_counter=nfe[0])
 
 
-def _custom_suffix(zaps, y, initial, arm, *, diagonal=None):
+def _custom_suffix(zaps, y, initial, arm, *, diagonal=None, response_update=None):
     import torch
     from modules.zaps_algorithm import ddpm_posterior_step
     x = initial.to(zaps.device); ab = zaps.dm.alphas_cumprod; trace = []
@@ -53,7 +53,8 @@ def _custom_suffix(zaps, y, initial, arm, *, diagonal=None):
         clean = zaps._tweedie_estimate(x, eps, ab[t], i)
         uncond = ddpm_posterior_step(x, clean, t, s, ab, eta=zaps.eta,
                                      learned_log_var=None, mode='ddpm')
-        residual = y-zaps.A.H(clean); v = zaps.A.transpose(residual)
+        clean_response = zaps.A.H(clean)
+        residual = y-clean_response; v = zaps.A.transpose(residual)
         hv = zaps.dwt.synthesis(zaps.D[i]*zaps.dwt.analysis(v))
         q = zaps.zeta[i]*((v+(1-ab[t])*hv)/ab[t].sqrt().clamp(min=1e-8))
         if arm == 'CLOSED_SCALAR_SUFFIX':
@@ -65,9 +66,12 @@ def _custom_suffix(zaps, y, initial, arm, *, diagonal=None):
                                          r.numel(), rules.SIGMA)
             delta = row['gamma']*q; detail = dict(status='CLOSED_SCALAR', scalar=row)
         elif arm == 'CLOSED_DIAG_SUFFIX':
-            update = diagonal or repaired.exact_diagonal_with_native_straight_through
-            delta, detail, module = update(
-                zaps, zaps.A, clean, q, residual, ab[t], rules.SIGMA, module)
+            args = (zaps, zaps.A, clean, q, residual, ab[t], rules.SIGMA, module)
+            if response_update is None:
+                update = diagonal or repaired.exact_diagonal_with_native_straight_through
+                delta, detail, module = update(*args)
+            else:
+                delta, detail, module = response_update(*args, clean_response=clean_response)
         else: raise ValueError('Unknown custom suffix')
         x = uncond+delta
         if not torch.isfinite(x).all(): raise RuntimeError('Nonfinite A102 suffix')
@@ -75,7 +79,8 @@ def _custom_suffix(zaps, y, initial, arm, *, diagonal=None):
     return x, trace, module
 
 
-def run_suffix(model, operator, y, case, arm, prefix, *, config=None, check=None, diagonal=None):
+def run_suffix(model, operator, y, case, arm, prefix, *, config=None, check=None, diagonal=None,
+               response_update=None):
     """Replay one final epoch from the exact same learned entry and RNG."""
     import torch
     import torch.nn.functional as F
@@ -96,8 +101,9 @@ def run_suffix(model, operator, y, case, arm, prefix, *, config=None, check=None
         output = zaps._reverse_diffusion(y, nfe_counter=[0], eta_override=zaps.eta,
                                          init_noise=initial)
         trace, module = [], {}
-    elif diagonal is None: output, trace, module = _custom_suffix(zaps, y, initial, arm)
-    else: output, trace, module = _custom_suffix(zaps, y, initial, arm, diagonal=diagonal)
+    else:
+        output, trace, module = _custom_suffix(zaps, y, initial, arm, diagonal=diagonal,
+                                              response_update=response_update)
     measurement = zaps.A.H(output)
     loss = F.mse_loss(measurement, y); loss.backward()
     torch.nn.utils.clip_grad_norm_([zaps.zeta,zaps.D], max_norm=1.); optimizer.step()

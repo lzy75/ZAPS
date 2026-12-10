@@ -383,7 +383,7 @@ def production_p0(args, root, cfg, gates, execution, experiment=None):
 
 def parser():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('stage', choices=('p0','anchor','sr-diag-k248'))
+    ap.add_argument('stage', choices=('p0','anchor','sr-diag-k248','anchored-subband'))
     ap.add_argument('phase', choices=('preflight','run'))
     ap.add_argument('--root', type=Path, required=True, help=f'Run directory under {DEFAULT_ROOT}')
     ap.add_argument('--gpu')
@@ -391,11 +391,12 @@ def parser():
     ap.add_argument('--checkpoint', type=Path, default=p0.a114.CHECKPOINT)
     from utils.diag_a161_scalar_anchor import PRESETS
     ap.add_argument('--pin')
-    ap.add_argument('--preset', choices=PRESETS, default='sr')
+    ap.add_argument('--preset', choices=(*PRESETS, 'imagenet-sr-motion'), default='sr')
     ap.add_argument('--ffhq-dir', default='/home/lzy/FFHQ/00000/00000')
     ap.add_argument('--imagenet-checkpoint')
     ap.add_argument('--ffhq-checkpoint')
     ap.add_argument('--motion-kernel')
+    ap.add_argument('--motion-parent', type=Path)
     ap.add_argument('--imagenet-parent')
     return ap
 
@@ -409,6 +410,8 @@ def main():
         from utils import diag_a161_scalar_anchor as experiment
     elif stage_dir == 'sr-diag-k248':
         from utils import diag_a161_sr_diag_k248 as experiment
+    elif stage_dir == 'anchored-subband':
+        from utils import diag_a162_anchored_subband as experiment
     root = parent if paired else parent/stage_dir
     parent.mkdir(parents=True, exist_ok=True)
     with exclusive(parent/f'{stage_dir}.lock'):
@@ -426,7 +429,8 @@ def main():
             allowed = ('preflight_passed',) if paired else ('preflight_passed','complete')
             rules.require(gates.get('preflight')=='passed' and previous['status'] in allowed,
                           'Preflight or previous production failed. Preserve it and choose a new run ID.')
-        journal = dict(experiment='A161', stage=args.stage, phase=args.phase,
+        journal = dict(experiment='A162' if stage_dir == 'anchored-subband' else 'A161',
+                       stage=args.stage, phase=args.phase,
                        started=time_utc(), status='running')
         execution = dict(rows=[], failed_row=None, operation='setup', active_case=None)
         rules.write(status, journal)
@@ -434,10 +438,10 @@ def main():
         cfg = {}
         try:
             identity = code_identity()
-            print(f'A161 {args.stage.upper()} {args.phase.upper()} {root}', flush=True)
+            print(f'{journal["experiment"]} {args.stage.upper()} {args.phase.upper()} {root}', flush=True)
             if paired:
                 rules.require(args.pin == identity['commit'], 'Paired execution requires the fixed reviewed SHA')
-            if stage_dir == 'sr-diag-k248':
+            if stage_dir in ('sr-diag-k248', 'anchored-subband'):
                 experiment.validate_identity(args, identity, git)
             if args.phase=='preflight' and paired:
                 experiment.prepare(args, root, gates, execution, identity)
@@ -490,7 +494,7 @@ def main():
                 experiment.summarize(root, report, rows, cfg)
             elif not paired:
                 finalize_p0(root, journal, execution, gates)
-    print('A161', journal['status'], root, flush=True)
+    print(journal['experiment'], journal['status'], root, flush=True)
 
 
 if __name__=='__main__':

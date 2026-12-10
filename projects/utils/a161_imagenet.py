@@ -489,9 +489,11 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
         native_arm = experiment.native_arm(arm) if experiment else arm
         check_entry = experiment.check_suffix(prefix, y) if experiment else None
         diagonal = experiment.diagonal(arm) if experiment else None
+        response_update = getattr(experiment, 'response_update', None)
+        opts = {'response_update': response_update(arm)} if response_update else {}
         (output, detail), seconds = run_phase(
             arm, lambda op: runtime.run_suffix(model, op, y, case, native_arm, prefix,
-                                               config=proto, check=check_entry, diagonal=diagonal), steps, 1)
+                                               config=proto, check=check_entry, diagonal=diagonal, **opts), steps, 1)
         updates = (experiment.verify_suffix(arm, detail['trace'], counts[arm], observation_meta)
                    if experiment else verify_trace(arm, detail['trace'], grid, observation_meta['effective_measurements']))
         if detail['trace']:
