@@ -1,0 +1,42 @@
+A161 ImageNet SR4 | complete | 10/10
+Last phase verify_budget; active case None
+Total experiment seconds 901.09
+PSNR / SSIM / LPIPS means, then median (mean) synchronized phase seconds
+  prefix                                    52.82 (52.34)
+  scalar 22.9247106 / 0.6335011 / 0.4448942 6.19 (6.18)
+  K2     22.3739147 / 0.5830276 / 0.4571446 7.22 (7.23)
+  K4     22.2557733 / 0.5721578 / 0.4684917 8.64 (8.51)
+  K8     22.2193384 / 0.5687439 / 0.4723093 9.63 (9.61)
+Strict W/T/L; raw candidate-minus-reference; paired sample bootstrap 95%
+  K2_minus_scalar psnr: -0.5507959 [-0.8404162, -0.2427571] 1/0/9 worst 00004 (-1.4711798)
+  K2_minus_scalar ssim: -0.0504735 [-0.0692705, -0.0322527] 0/0/10 worst 00004 (-0.1096556)
+  K2_minus_scalar lpips: +0.0122504 [-0.0172349, +0.0429527] 4/0/6 worst 00004 (+0.0942253)
+  K4_minus_scalar psnr: -0.6689373 [-1.0014828, -0.3241160] 1/0/9 worst 00004 (-1.7503999)
+  K4_minus_scalar ssim: -0.0613432 [-0.0832199, -0.0402809] 0/0/10 worst 00004 (-0.1306069)
+  K4_minus_scalar lpips: +0.0235975 [-0.0092163, +0.0580233] 4/0/6 worst 00004 (+0.1162695)
+  K8_minus_scalar psnr: -0.7053722 [-1.0504991, -0.3502561] 1/0/9 worst 00004 (-1.8350841)
+  K8_minus_scalar ssim: -0.0647572 [-0.0875595, -0.0428291] 0/0/10 worst 00004 (-0.1368812)
+  K8_minus_scalar lpips: +0.0274152 [-0.0067023, +0.0630652] 3/0/7 worst 00004 (+0.1230726)
+  K4_minus_K2 psnr: -0.1181414 [-0.1628569, -0.0784540] 0/0/10 worst 00004 (-0.2792202)
+  K4_minus_K2 ssim: -0.0108697 [-0.0143005, -0.0075542] 0/0/10 worst 00004 (-0.0209513)
+  K4_minus_K2 lpips: +0.0113471 [+0.0063489, +0.0163699] 1/0/9 worst 00002 (+0.0251440)
+  K8_minus_K2 psnr: -0.1545764 [-0.2128310, -0.1030270] 0/0/10 worst 00004 (-0.3639044)
+  K8_minus_K2 ssim: -0.0142837 [-0.0187162, -0.0099658] 0/0/10 worst 00004 (-0.0272256)
+  K8_minus_K2 lpips: +0.0151647 [+0.0084772, +0.0219718] 1/0/9 worst 00002 (+0.0343317)
+  K8_minus_K4 psnr: -0.0364350 [-0.0499866, -0.0244559] 0/0/10 worst 00004 (-0.0846842)
+  K8_minus_K4 ssim: -0.0034139 [-0.0044151, -0.0024119] 0/0/10 worst 00004 (-0.0062742)
+  K8_minus_K4 lpips: +0.0038176 [+0.0021053, +0.0055663] 1/0/9 worst 00002 (+0.0091876)
+Phase totals in forward H / exact Ht / Resizer forwards / physical VJP / db4 W / db4 Wt order
+  prefix: 2790 / 2700 / 8100 / 2700 / 2700 / 2700
+  scalar: 910 / 300 / 1500 / 300 / 300 / 300
+  K2: 2360 / 1170 / 3820 / 1170 / 1460 / 1750
+  K4: 3520 / 1750 / 5560 / 1750 / 2040 / 2910
+  K8: 5202 / 2591 / 8083 / 2591 / 2881 / 4592
+  K2: 580 accepted updates, {0: 10, 2: 290} updates/timestep, {'budget_exhausted': 290, 'zero_target': 10}
+  K4: 1160 accepted updates, {0: 10, 4: 290} updates/timestep, {'budget_exhausted': 290, 'zero_target': 10}
+  K8: 2001 accepted updates, {0: 10, 6: 29, 7: 261} updates/timestep, {'criterion_met': 290, 'zero_target': 10}
+Executed denoiser forwards 3900; optimizer backwards 130
+Offline operator gate recorded totals: H / Ht / Resizer forwards / physical VJP attempts / completed
+  cpu: 40 / 20 / 70 / 40 / 40
+  target: 13 / 42 / 56 / 44 / 44
+Quality screen no_joint_candidate
