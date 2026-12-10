@@ -1,0 +1,37 @@
+A162 ImageNet SR4 and motion | complete | 20/20
+Wall seconds 1597.73 | denoiser 7200 | optimizer backward 240
+Completed-case sampling seconds 1496.53
+super_resolution | regression | subband/scalar method-equivalent wall ratio 1.0087
+  Sampling totals H / Ht / Resizer forwards / Resizer backward replays / physical VJP
+  shared prefix 2790 / 2700 / 8100 / 2610 / 2700
+  scalar PSNR / SSIM / LPIPS 22.924711 / 0.633501 / 0.444894 | 910 / 300 / 1500 / 290 / 300
+  K1 PSNR / SSIM / LPIPS 22.440112 / 0.588307 / 0.456359 | 1790 / 600 / 2680 / 290 / 600
+  subband PSNR / SSIM / LPIPS 22.535780 / 0.602406 / 0.431604 | 2060 / 300 / 2650 / 290 / 300
+  K1_minus_scalar psnr -0.484599 1/0/9 worst 00004 -1.360022
+  K1_minus_scalar ssim -0.045194 0/0/10 worst 00004 -0.100908
+  K1_minus_scalar lpips +0.011465 4/0/6 worst 00004 +0.090503
+  subband_minus_scalar psnr -0.388931 1/0/9 worst 00004 -0.904228
+  subband_minus_scalar ssim -0.031095 1/0/9 worst 00004 -0.064785
+  subband_minus_scalar lpips -0.013290 6/0/4 worst 00007 +0.046720
+  subband_minus_K1 psnr +0.095668 9/0/1 worst 00009 -0.065172
+  subband_minus_K1 ssim +0.014100 10/0/0 worst 00005 +0.002469
+  subband_minus_K1 lpips -0.024755 10/0/0 worst 00009 -0.002384
+motion_deblur | regression | subband/scalar method-equivalent wall ratio 1.0131
+  Sampling totals H / Ht / Resizer forwards / Resizer backward replays / physical VJP
+  shared prefix 2790 / 2700 / 0 / 0 / 0
+  scalar PSNR / SSIM / LPIPS 20.352231 / 0.522514 / 0.529837 | 910 / 300 / 0 / 0 / 0
+  K1 PSNR / SSIM / LPIPS 20.992200 / 0.556030 / 0.483021 | 1810 / 600 / 0 / 0 / 0
+  subband PSNR / SSIM / LPIPS 20.250028 / 0.520072 / 0.511599 | 2110 / 300 / 0 / 0 / 0
+  K1_minus_scalar psnr +0.639970 10/0/0 worst 00005 +0.070687
+  K1_minus_scalar ssim +0.033516 10/0/0 worst 00006 +0.009367
+  K1_minus_scalar lpips -0.046817 10/0/0 worst 00005 -0.010323
+  subband_minus_scalar psnr -0.102203 0/0/10 worst 00003 -0.210564
+  subband_minus_scalar ssim -0.002442 4/0/6 worst 00009 -0.009931
+  subband_minus_scalar lpips -0.018238 10/0/0 worst 00000 -0.000821
+  subband_minus_K1 psnr -0.742172 0/0/10 worst 00004 -1.977579
+  subband_minus_K1 ssim -0.035957 0/0/10 worst 00009 -0.093111
+  subband_minus_K1 lpips +0.028578 1/0/9 worst 00007 +0.127497
+Offline gates H / Ht / Resizer forwards / physical VJP attempts / completed
+  cpu: 80 / 40 / 70 / 60 / 60
+  target: 26 / 44 / 56 / 46 / 46
+Joint quality screen joint_screen_not_met
