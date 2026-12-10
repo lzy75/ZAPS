@@ -342,7 +342,8 @@ def production_p0(args, root, cfg, gates, execution, experiment=None):
                     adapter = None
                     if paired:
                         previous = (experiment.imagenet_artifacts(Path(cfg['imagenet_parent']), case)
-                                    if dataset == 'imagenet' and index == 0 else {})
+                                    if dataset == 'imagenet' and case['task'] == 'super_resolution' and index == 0
+                                    else {})
                         adapter = experiment.sampler_adapter(cell, case, cfg, previous.get('prefix', {}).get('path'))
                         torch.cuda.reset_peak_memory_stats()
                     with gpu_samples(device['uuid']) as samples:

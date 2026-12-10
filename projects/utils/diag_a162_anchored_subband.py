@@ -18,11 +18,11 @@ ARMS = ('scalar', 'K1', 'subband')
 PHASES = ('prefix', *ARMS)
 PAIRS = (('K1', 'scalar'), ('subband', 'scalar'), ('subband', 'K1'))
 IMAGES = depth.IMAGES
-COUNTS = depth.COUNTS
+COUNTS = (*depth.COUNTS, 'resizer_backward_replays')
 METRICS = paired.METRICS
 QUALITY = ('psnr', 'ssim', 'lpips')
 PROJECTS = paired.PROJECTS
-CARD = PROJECTS/'experiment_cards/A162_anchored_subband_v1.md'
+CARD = PROJECTS/'experiment_cards/A162_anchored_subband_v2.md'
 REFERENCE = PROJECTS/'reports/20261210_a162_anchored_subband/paired_reference_v1.json'
 CONTROLS = dict(arms=list(ARMS), bands=list(subband.BANDS), rho=subband.RHO,
                 max_gain_ratio=subband.MAX_GAIN_RATIO, reconstruction_rtol=subband.RTOL)
@@ -74,14 +74,17 @@ def configured_cells(args, manifest, presets):
 def imagenet_observation(case, truth, *, op):
     import torch
 
-    archive = case.get('frozen_y_archive')
-    if archive is None:
+    if case['task'] == 'super_resolution':
+        require(case.get('historical_y_sha256'), f'Missing A161d SR input fingerprint for {case["key"]}')
         payload, observed, gate = p0.observation(case, truth, op=op)
         require(observed['y']['sha256'] == case['historical_y_sha256'] and
                 observed['mask'] is None and observed['effective_measurements'] == 3 * 64 * 64,
                 'Frozen A161d SR measurement differs')
         return payload, observed, gate
 
+    archive = case.get('frozen_y_archive')
+    require(case['task'] == 'motion_deblur' and archive,
+            f'Missing A114 motion observation archive for {case["key"]}')
     with torch.no_grad():
         mean = op.H(truth)
         saved = torch.load(paired.file_id(archive['path'], archive['sha256'])['path'],
@@ -162,6 +165,10 @@ def verify_subband_ledger(trace, counts, grid, task, *, legacy_sr=False):
 
 def sampler_adapter(cell, case, config, parent_prefix):
     require(config['subband'] == CONTROLS, 'Frozen A162 controls differ')
+    if case['task'] == 'motion_deblur':
+        archive = case.get('frozen_y_archive')
+        require(parent_prefix is None and archive and case.get('observation', {}).get('archive') == archive,
+                f'A114 motion provenance differs for {case["key"]}')
     return SubbandCase(cell, case, parent_prefix)
 
 
@@ -172,10 +179,16 @@ def finish_case(root, cell, row, adapter):
     row['historical_replay'] = {arm: paired.replay(row['arms'][arm]['metrics'], expected)
                                 for arm, expected in case['historical_quality'].items()}
     paired.finish_case(root, cell, row, adapter)
+    row['historical_reference'] = cell['reference']
+    row['replay_scope'] = ('A114 archive observation and per-image scalar/K1 metric replay'
+                           if case['task'] == 'motion_deblur'
+                           else 'A161d observation fingerprint and per-image scalar/K1 metric replay')
 
 
 def gate_summary(gates):
-    return dict(depth.gate_summary(gates), offline_operator_totals=depth.offline_operator_totals(paired.gate_summary(gates)))
+    summary = depth.gate_summary(gates)
+    summary['offline_operator_totals'] = depth.offline_operator_totals(summary)
+    return summary
 
 
 def verify_budget(rows, total):
@@ -185,6 +198,14 @@ def verify_budget(rows, total):
             total['optimizer_backward_attempts'] == total['optimizer_backward_completed'] == 240 and
             total['input_vjp_attempts'] == total['input_jvp_attempts'] == 0,
             'A162 panel or denoiser ledger differs')
+    for row in rows:
+        sr = row['case']['task'] == 'super_resolution'
+        for phase in PHASES:
+            count = row['counts'][phase]
+            replays = count['forwards'] - count['optimizer_backward_completed'] if sr else 0
+            backend = (count['base_H_actions'] + count['physical_vjp_attempts'] + replays) if sr else 0
+            require((count['resizer_backward_replays'], count['physical_backend_forwards']) == (replays, backend),
+                    f'A162 Resizer ledger differs for {row["case"]["key"]}/{phase}')
 
 
 def screen(task, pairs, old_gain, history_passed, active, timing_ratio):
@@ -222,20 +243,24 @@ def screen(task, pairs, old_gain, history_passed, active, timing_ratio):
 
 def summarize(root, status, rows, config):
     completed = [row for row in rows if row['status'] == 'complete']
+    offline = status.get('gates', {}).get('offline_operator_totals', depth.offline_operator_totals({}))
     report = dict(status, completed_cases=len(completed), planned_cases=20,
                   study_identity={k: config.get(k) for k in ('code', 'card', 'manifest', 'reference', 'software', 'subband')},
                   total_experiment_seconds=status['wall_seconds'] + status.get('cpu_preflight_seconds', 0.),
+                  completed_sampling_seconds=sum(row['seconds'][phase] for row in completed for phase in PHASES),
                   configured_per_method=dict(forwards=300, optimizer_backwards=10),
                   configured_per_experiment=dict(forwards=7200, optimizer_backwards=240),
                   sampling_totals={k: sum(count.get(k, 0) for row in rows for count in row.get('counts', {}).values())
                                    for k in COUNTS}, costs_are_lower_bounds=status['status'] != 'complete',
+                  offline_operator_totals=offline,
                   failed_cases=[dict(case=row['case'], phase=row['phase'], counts=row.get('counts', {}))
                                 for row in rows if row['status'] != 'complete'],
                   gpu_peak_reserved_bytes=max((row.get('gpu_peak_reserved_bytes', 0) for row in rows), default=0),
                   groups={})
     lines = [f'A162 ImageNet SR4 and motion | {status["status"]} | {len(completed)}/20',
              f'Wall seconds {report["total_experiment_seconds"]:.2f} | denoiser {report["sampling_totals"]["forwards"]} '
-             f'| optimizer backward {report["sampling_totals"]["optimizer_backward_completed"]}']
+             f'| optimizer backward {report["sampling_totals"]["optimizer_backward_completed"]}',
+             f'Completed-case sampling seconds {report["completed_sampling_seconds"]:.2f}']
     if 'error' in status:
         lines.append(status['error'])
     for _, task in PRESETS[PRESET]:
@@ -254,6 +279,8 @@ def summarize(root, status, rows, config):
                           observed, ratio) if status['status'] == 'complete' and len(members) == 10 else 'incomplete')
         group = dict(pairs=len(members), quality={arm: {metric: mean(row['metrics'][arm][metric] for row in members)
                     for metric in METRICS} for arm in ARMS}, paired=pairs, historical_K1_gain=old_gain,
+                    historical_reference=members[0].get('historical_reference'),
+                    replay_scope=members[0].get('replay_scope'),
                     historical_replay={r['image']: r['historical_replay'] for r in members},
                     subband_reasons=dict(Counter(pt['reason'] for pt in points)),
                     summed_phase_counts={phase: {k: sum(row['counts'][phase][k] for row in members) for k in COUNTS}
@@ -262,11 +289,16 @@ def summarize(root, status, rows, config):
                     median_paired_full_clock_ratio=ratio, verdict=verdict)
         report['groups'][task] = group
         lines.append(f'{task} | {verdict} | subband/scalar method-equivalent wall ratio {ratio:.4f}')
+        fields = ('base_H_actions', 'base_adjoint_actions', 'physical_backend_forwards',
+                  'resizer_backward_replays', 'physical_vjp_completed')
+        lines.append('  Sampling totals H / Ht / Resizer forwards / Resizer backward replays / physical VJP')
+        prefix_cost = group['summed_phase_counts']['prefix']
+        lines.append('  shared prefix ' + ' / '.join(str(prefix_cost[key]) for key in fields))
         for arm in ARMS:
             phase = group['summed_phase_counts'][arm]
             values = ' / '.join(f'{group["quality"][arm][m]:.6f}' for m in QUALITY)
-            lines.append(f'  {arm} PSNR / SSIM / LPIPS {values} | H/Ht {phase["base_H_actions"]}/'
-                         f'{phase["base_adjoint_actions"]}')
+            lines.append(f'  {arm} PSNR / SSIM / LPIPS {values} | ' +
+                         ' / '.join(str(phase[key]) for key in fields))
         for label, comparison in pairs.items():
             for metric in QUALITY:
                 value = comparison[metric]
@@ -277,6 +309,9 @@ def summarize(root, status, rows, config):
                                 'candidate' if all(
                                     report['groups'].get(task, {}).get('verdict') == 'candidate'
                                     for _, task in PRESETS[PRESET]) else 'joint_screen_not_met')
+    lines.append('Offline gates H / Ht / Resizer forwards / physical VJP attempts / completed')
+    for stage, ledger in offline.items():
+        lines.append(f'  {stage}: ' + ' / '.join(str(ledger[key]) for key in depth.OFFLINE_COUNTS))
     lines.append(f'Joint quality screen {report["quality_screen"]}')
     paired.save(root/'summary.json', report)
     (root/'SUMMARY.txt').write_text('\n'.join(lines) + '\n')

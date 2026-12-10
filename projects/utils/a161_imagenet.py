@@ -375,16 +375,23 @@ def phase_counters(model, op):
 
     with clock.counters(model.model) as count, ExitStack() as stack:
         count.update(physical_vjp_attempts=0, physical_vjp_completed=0, physical_backend_forwards=0,
-                     input_jvp_attempts=0, dwt_analysis=0, dwt_synthesis=0)
+                     resizer_backward_replays=0, input_jvp_attempts=0, dwt_analysis=0, dwt_synthesis=0)
         base = getattr(op, 'base', op)
         count['native_mapping_actions'] = 0
         physical = False
+        forwarding = False
         forward, transpose, grad = op.H, base.transpose, torch.autograd.grad
 
         def apply_forward(value):
-            if not physical:
-                count['base_H_actions'] += 1
-            return forward(value)
+            nonlocal forwarding
+            if physical:
+                return forward(value)
+            count['base_H_actions'] += 1
+            forwarding = True
+            try:
+                return forward(value)
+            finally:
+                forwarding = False
 
         def apply_transpose(value):
             nonlocal physical
@@ -427,6 +434,8 @@ def phase_counters(model, op):
         if hasattr(base, 'down_sample'):
             def backend_call(*_):
                 count['physical_backend_forwards'] += 1
+                if not physical and not forwarding:
+                    count['resizer_backward_replays'] += 1
             stack.callback(base.down_sample.register_forward_pre_hook(backend_call).remove)
         yield count
 

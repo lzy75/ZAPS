@@ -16,7 +16,7 @@ from utils import a162_anchored_subband as method
 from utils import diag_a161_paper_table_completion as runner
 from utils import diag_a162_anchored_subband as driver
 from utils.diag_a162_operator_gram import kernel_array
-from utils.test_a161_scalar_anchor import harness
+from utils.test_a161_scalar_anchor import Network, harness
 
 
 def controls():
@@ -224,7 +224,9 @@ class SubbandTests(unittest.TestCase):
             mean = torch.ones(1, 3, 256, 256)
             y = mean + .05*torch.randn(mean.shape, generator=torch.Generator().manual_seed(162))
             torch.save(dict(y=y), f)
-            case = dict(frozen_y_archive=p0.file_id(f))
+            case = dict(task='motion_deblur', key='motion', frozen_y_archive=p0.file_id(f))
+            with self.assertRaisesRegex(ValueError, 'Missing A114 motion observation archive for motion'):
+                driver.imagenet_observation(dict(task='motion_deblur', key='motion'), mean, op=op)
             with patch.object(driver.p0, 'operator_gate', return_value={'status':'passed'}):
                 payload, obs, _ = driver.imagenet_observation(case, mean, op=op)
             self.assertTrue(torch.equal(payload['y'], y))
@@ -232,6 +234,184 @@ class SubbandTests(unittest.TestCase):
             f.write_bytes(b'modified')
             with self.assertRaisesRegex(ValueError, 'SHA-256 mismatch'):
                 driver.imagenet_observation(case, mean, op=op)
+
+    def test_p0_parent_missing_metadata_or_case_has_explicit_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            case = {'key': 'imagenet_super_resolution_00000_s1000'}
+            self.assertEqual(driver.imagenet_artifacts(root/'optional_absent_parent', case), {})
+            with self.assertRaisesRegex(ValueError, 'Missing A161 P0 parent metadata.*resolved_config.json'):
+                driver.imagenet_artifacts(root, case)
+            runner.rules.write(root/'status.json', {'status':'complete'})
+            config = dict(code=dict(commit='e87e714d248b6ecb9594c745416c5fe967f31570'))
+            runner.rules.write(root/'resolved_config.json', config)
+            with self.assertRaisesRegex(ValueError, 'Missing A161 P0 case list'):
+                driver.imagenet_artifacts(root, case)
+            runner.rules.write(root/'resolved_config.json', dict(config, cases=[{'key':'inpainting'}]))
+            with self.assertRaisesRegex(ValueError, f'Expected one A161 P0 parent case {case["key"]}.*found 0'):
+                driver.imagenet_artifacts(root, case)
+
+    def test_production_first_image_routes_and_30_step_ledgers(self):
+        from PIL import Image
+        from modules import main_single
+        from modules.diffusion_model import ImageNetDiffusionModel
+        from utils import diag_a152_dps_depth_confirmation as timing
+
+        size = 32
+        pin = runner.git('rev-parse', 'HEAD')
+        identity = dict(commit=pin, tree=runner.git('rev-parse', 'HEAD^{tree}'), baseline=runner.BASE)
+        driver.validate_identity(SimpleNamespace(preset=driver.PRESET), identity, runner.git)
+        reference = runner.rules.read(driver.REFERENCE)
+        quality = dict(psnr=20., ssim=.5, lpips=.2, raw_mse=.04)
+        build_operator = driver.runtime.make_operator
+        init_model = ImageNetDiffusionModel.__init__
+        tensor_to = torch.Tensor.to
+
+        def cpu_operator(case, device, mask=None, size=size, kernel=None):
+            self.assertIn(device, ('cpu', 'cuda:0'))
+            return build_operator(case, 'cpu', mask=mask, size=size, kernel=kernel)
+
+        def cpu_tensor(tensor, *args, **kwargs):
+            if args and isinstance(args[0], str) and args[0] == 'cuda:0':
+                args = ('cpu', *args[1:])
+            return tensor_to(tensor, *args, **kwargs)
+
+        def init_cpu_model(model, ckpt_path, device):
+            self.assertEqual(device, 'cuda:0')
+            init_model(model, ckpt_path, 'cpu')
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = np.random.default_rng(162).integers(0, 256, (size, size, 3), dtype=np.uint8)
+            image = root/'fixture.png'
+            Image.fromarray(raw).save(image)
+            image_id = p0.file_id(image)
+            truth = main_single.load_image_as_tensor(image, (size, size))
+            kernel_path = root/'motion_kernel.npy'
+            kernel = kernel_array()
+            np.save(kernel_path, kernel, allow_pickle=False)
+            cells = []
+            cpu_observations = {}
+            for _, task in driver.PRESETS[driver.PRESET]:
+                sr = task == 'super_resolution'
+                case = dict(dataset='imagenet', task=task, image_id='00000', seed=1000,
+                            measurement_seed=1000 if sr else 601000, image=image_id['path'], sigma=.05,
+                            key=f'imagenet_{task}_00000_s1000', image_sha256=image_id['sha256'],
+                            grid=runner.rules.grid()[::-1], historical_quality=dict(scalar=quality, K1=quality))
+                op = build_operator(case, 'cpu', size=size, kernel=None if sr else kernel)
+                ledger = {}
+                with driver.operator_ledger(op, ledger):
+                    mean = op.H(truth)
+                    cpu_gate = p0.operator_gate(op, truth)
+                cpu_observations[case['key']] = dict(cpu_gate, ledger=ledger)
+                noise = torch.randn(mean.shape, generator=torch.Generator().manual_seed(case['measurement_seed']))
+                payload = dict(y=mean + .05 * noise, mean=mean, mask=None, standard_noise=noise)
+                archive = None
+                if not sr:
+                    y_path = root/'motion_y.pt'
+                    torch.save({'y': payload['y']}, y_path)
+                    archive = case['frozen_y_archive'] = p0.file_id(y_path)
+                meta = {name: p0.tensor_id(value) if value is not None else None for name, value in payload.items()}
+                meta.update(effective_measurements=mean.numel(), origin='fixture', archive=archive)
+                driver.paired.store_observation(root, case, payload, meta)
+                source = reference['sr' if sr else 'motion']
+                cells.append(dict(dataset='imagenet', name=f'imagenet_{task}', cases=[case],
+                                  kernel=None if sr else p0.file_id(kernel_path),
+                                  sampler=p0.config(task, size=size), replay=None, scalar_replay=None,
+                                  reference={key: source[key] for key in ('archive_commit', 'execution_commit')}))
+
+            parent = root/'P0'
+            sr_case, motion_case = (cell['cases'][0] for cell in cells)
+            parent_case = {key: sr_case[key] for key in ('key', 'image_sha256', 'seed', 'measurement_seed', 'sigma')}
+            runner.rules.write(parent/'resolved_config.json', dict(
+                code=dict(commit='e87e714d248b6ecb9594c745416c5fe967f31570'),
+                cases=[parent_case, {'key':'imagenet_inpainting_00000_s1000'}]))
+            runner.rules.write(parent/'status.json', {'status':'complete'})
+            parent_case_dir = parent/'cases'/parent_case['key']
+            parent_case_dir.mkdir(parents=True)
+            prefix = parent_case_dir/'prefix.pt'
+            torch.save({}, prefix)
+            runner.rules.write(parent_case_dir/'run.json', dict(
+                status='complete', case=parent_case, artifacts={'prefix.pt':runner.rules.digest(prefix)}))
+            # The historical bug fails here for the actual P0 shape when the motion case is misrouted.
+            with self.assertRaisesRegex(ValueError, 'Expected one A161 P0 parent case imagenet_motion'):
+                driver.imagenet_artifacts(parent, motion_case)
+
+            config = dict(code=identity, preset=driver.PRESET, cells=cells, checkpoints={'imagenet': image_id},
+                          models={'imagenet': ImageNetDiffusionModel.MODEL_CONFIG}, model_library={},
+                          software={'torch': str(torch.__version__)}, imagenet_parent=str(parent),
+                          subband=driver.CONTROLS)
+            config_path = root/'resolved_config.json'
+            runner.rules.write(config_path, config)
+            runner.rules.write(root/'status.json', dict(status='preflight_passed', wall_seconds=1.,
+                                                       config_sha256=runner.rules.digest(config_path)))
+            runner.rules.write(root/'gate.json', dict(preflight='passed',
+                               metrics=dict(backbone=image_id, calibration=image_id),
+                               cpu_observations=cpu_observations))
+            argv = ['entry', 'anchored-subband', 'run', '--root', tmp, '--pin', pin,
+                    '--preset', driver.PRESET, '--gpu', '1']
+            network = Network()
+            network.register_parameter('weight', torch.nn.Parameter(torch.tensor(1.)))
+            load_image = main_single.load_image_as_tensor
+            with (
+                patch('sys.argv', argv),
+                patch.object(runner, 'code_identity', return_value=dict(identity)),
+                patch.object(runner, 'admitted', return_value={'uuid': 'fixture-gpu'}),
+                patch.object(main_single, 'load_image_as_tensor', side_effect=lambda path: load_image(path, (size,size))),
+                patch.object(p0, 'model_library', return_value={}),
+                patch.object(p0, 'metrics', side_effect=lambda *_: dict(quality)),
+                patch.object(driver.runtime, 'make_operator', side_effect=cpu_operator),
+                patch.object(driver, 'imagenet_artifacts', wraps=driver.imagenet_artifacts) as parent_read,
+                patch.object(driver, 'verify_budget') as budget,
+                patch.object(ImageNetDiffusionModel, '__init__', init_cpu_model),
+                patch.object(ImageNetDiffusionModel, '_load_model', return_value=network),
+                patch.object(torch.Tensor, 'to', cpu_tensor),
+                patch.multiple(torch.cuda, reset_peak_memory_stats=lambda: None, empty_cache=lambda: None,
+                               max_memory_allocated=lambda: 0, max_memory_reserved=lambda: 0,
+                               get_rng_state_all=lambda: []),
+                patch.object(timing, 'foreign_gpu_pids', return_value=[]),
+            ):
+                runner.main()
+            parent_read.assert_called_once()
+            self.assertEqual(parent_read.call_args.args[1]['key'], sr_case['key'])
+            rows, total = budget.call_args.args
+            self.assertEqual((len(rows), total['forwards'], total['optimizer_backward_completed']), (2, 720, 24))
+            self.assertIsNotNone(rows[0]['pairing']['parent_prefix_diagnostic'])
+            self.assertIsNone(rows[1]['pairing']['parent_prefix_diagnostic'])
+            self.assertTrue(rows[1]['replay_scope'].startswith('A114 archive'))
+            self.assertEqual(rows[1]['observation']['archive'], motion_case['frozen_y_archive'])
+            self.assertTrue(all(item['passed'] for row in rows for item in row['historical_replay'].values()))
+            for row in rows:
+                is_sr = row['case']['task'] == 'super_resolution'
+                phase = row['counts']
+                self.assertEqual([phase[arm]['base_adjoint_actions'] for arm in driver.ARMS], [30, 60, 30])
+                self.assertEqual([phase[arm]['physical_vjp_completed'] for arm in driver.ARMS],
+                                 [30, 60, 30] if is_sr else [0, 0, 0])
+                self.assertEqual([phase[arm]['resizer_backward_replays'] for arm in driver.ARMS],
+                                 [29]*3 if is_sr else [0]*3)
+                self.assertEqual(phase['scalar']['base_H_actions'], 91)
+                self.assertLessEqual(phase['subband']['base_H_actions'], 211)
+                print('A162 production CPU', row['case']['task'],
+                      {arm: [phase[arm][field] for field in ('base_H_actions', 'base_adjoint_actions',
+                          'physical_backend_forwards', 'resizer_backward_replays', 'physical_vjp_completed')]
+                       for arm in driver.ARMS}, flush=True)
+                for arm in driver.ARMS:
+                    self.assertEqual([phase[arm][key] for key in ('forwards', 'optimizer_backward_completed',
+                                     'input_vjp_attempts', 'input_jvp_attempts')], [30, 1, 0, 0])
+            panel = [dict(row, case=dict(row['case'], image_id=image)) for row in rows for image in driver.IMAGES]
+            driver.verify_budget(panel, {key: 10 * value for key, value in total.items()})
+            report = runner.rules.read(root/'summary.json')
+            self.assertEqual((report['completed_cases'], report['phase']), (2, 'verify_budget'))
+            self.assertGreater(report['completed_sampling_seconds'], 0.)
+            self.assertLess(report['completed_sampling_seconds'], report['total_experiment_seconds'])
+            self.assertEqual(tuple(report['offline_operator_totals']['cpu'].values()), (8, 4, 7, 6, 6))
+            self.assertEqual(tuple(report['offline_operator_totals']['target'].values()), (8, 8, 11, 10, 10))
+            self.assertEqual(len(list((root/'representative').glob('*.png'))), 6)
+            csv_rows = list(csv.DictReader((root/'paired_per_image.csv').read_text().splitlines()))
+            self.assertEqual([int(row['subband_resizer_backward_replays']) for row in csv_rows], [29, 0])
+            summary = (root/'SUMMARY.txt').read_text()
+            self.assertIn('Resizer backward replays', summary)
+            self.assertIn('Offline gates H / Ht', summary)
 
     def test_motion_screen_preserves_each_historical_k1_gain(self):
         def row(p, s, l):

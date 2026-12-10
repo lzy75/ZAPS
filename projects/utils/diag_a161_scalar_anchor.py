@@ -283,15 +283,21 @@ def verify_budget(rows, total):
 
 def imagenet_artifacts(root, case):
     """Read the completed P0 run metadata only when it exists."""
-    config_file = root/'resolved_config.json'
-    if not config_file.is_file() or not (root/'status.json').is_file():
+    if not root.exists():
         return {}
+    config_file = root/'resolved_config.json'
+    status_file = root/'status.json'
+    for path in (config_file, status_file):
+        require(path.is_file(), f'Missing A161 P0 parent metadata: {path}')
     cfg = protocol.read(config_file)
-    require(cfg['code']['commit'] == 'e87e714d248b6ecb9594c745416c5fe967f31570' and
-            protocol.read(root/'status.json')['status'] == 'complete', 'ImageNet P0 parent identity differs')
-    row = next(item for item in cfg['cases'] if item['key'] == case['key'])
-    require(all(row[k] == case[k] for k in ('image_sha256', 'seed', 'measurement_seed', 'sigma')),
-            'A161 P0 parent case identity differs')
+    require(cfg.get('code', {}).get('commit') == 'e87e714d248b6ecb9594c745416c5fe967f31570' and
+            protocol.read(status_file).get('status') == 'complete', 'ImageNet P0 parent identity differs')
+    require(isinstance(cfg.get('cases'), list), f'Missing A161 P0 case list in {config_file}')
+    matches = [item for item in cfg['cases'] if item.get('key') == case['key']]
+    require(len(matches) == 1, f'Expected one A161 P0 parent case {case["key"]} in {config_file}, found {len(matches)}')
+    row = matches[0]
+    require(all(row.get(k) == case[k] for k in ('image_sha256', 'seed', 'measurement_seed', 'sigma')),
+            f'A161 P0 parent case identity differs for {case["key"]}')
     found = {}
     parent_observation = row.get('observation', {})
     names = ('y', 'mean', 'standard_noise', 'mask')
