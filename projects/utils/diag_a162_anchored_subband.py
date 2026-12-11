@@ -291,8 +291,10 @@ def summarize_panel(root, status, rows, config, *, title, candidate, screen_cell
         ratio = median((r['seconds']['prefix'] + r['seconds'][candidate]) /
                        (r['seconds']['prefix'] + r['seconds']['scalar']) for r in members)
         observed = sum(pt['status'] == f'{candidate.upper()}_ACCEPTED' for pt in points)
-        verdict = (screen_cell(task, pairs, old_gain, all(item['passed'] for row in historical for item in row.values()),
-                          observed, ratio) if status['status'] == 'complete' and len(members) == 10 else 'incomplete')
+        decision = (screen_cell(task, pairs, old_gain,
+                                all(item['passed'] for row in historical for item in row.values()), observed, ratio)
+                    if status['status'] == 'complete' and len(members) == 10 else 'incomplete')
+        verdict = decision['verdict'] if isinstance(decision, dict) else decision
         group = dict(pairs=len(members), quality={arm: {metric: mean(row['metrics'][arm][metric] for row in members)
                     for metric in METRICS} for arm in arms}, paired=pairs, historical_K1_gain=old_gain,
                     historical_reference=members[0].get('historical_reference'),
@@ -309,6 +311,12 @@ def summarize_panel(root, status, rows, config, *, title, candidate, screen_cell
                 row['image']: trace_summary(row['traces'][candidate]) for row in members}
         report['groups'][task] = group
         lines.append(f'{task} | {verdict} | {candidate}/scalar method-equivalent wall ratio {ratio:.4f}')
+        if isinstance(decision, dict):
+            group['screen'] = decision
+            if decision['flags']:
+                lines.append('  Screen flags ' + ', '.join(decision['flags']))
+            if decision['k1_unconfirmed_metrics']:
+                lines.append('  Unconfirmed K1 metrics ' + ', '.join(decision['k1_unconfirmed_metrics']))
         fields = ('base_H_actions', 'base_adjoint_actions', 'physical_backend_forwards',
                   'resizer_backward_replays', 'physical_vjp_completed')
         lines.append('  Sampling totals H / Ht / Resizer forwards / Resizer backward replays / physical VJP')

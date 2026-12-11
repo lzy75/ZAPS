@@ -222,17 +222,115 @@ class ProjectionTests(unittest.TestCase):
             self.assertEqual(record['counts']['route_c']['forwards'], 1)
 
     def test_frozen_screen_null_and_negative_controls(self):
-        def quality(psnr, ssim, lpips):
-            return {name: dict(mean_delta=value, wins=10, worst={'delta': value})
-                    for name, value in zip(driver.a162.QUALITY, (psnr, ssim, lpips))}
+        self.assertEqual(self.screen()['verdict'], 'candidate')
+        self.assertEqual(self.screen(active=0)['verdict'], 'scalar_equivalent')
+        self.assertEqual(self.screen(task='super_resolution', control=(-.48, -.045, .011))['verdict'], 'candidate')
+        for k1_psnr in (0., .10):
+            decision = self.screen(task='super_resolution', route=(-.10, 0., 0.), control=(k1_psnr, -.045, .011))
+            self.assertEqual(decision['flags'], ['regression', 'K1_SR_degradation_unconfirmed'])
+            self.assertEqual(decision['k1_unconfirmed_metrics'], ['psnr'])
 
-        historical = dict(psnr=.64, ssim=.03, lpips=-.04)
-        pairs = {'route_c_minus_scalar': quality(.61, .028, -.038), 'K1_minus_scalar': quality(.63, .03, -.04)}
-        self.assertEqual(driver.screen('motion_deblur', pairs, historical, True, 10, 1.02), 'candidate')
-        self.assertEqual(driver.screen('motion_deblur', pairs, historical, True, 0, 1.02), 'scalar_equivalent')
-        self.assertEqual(driver.screen('motion_deblur', pairs, historical, False, 10, 1.02), 'historical_replay_differs')
-        pairs['K1_minus_scalar'] = quality(.63, 0., -.04)
-        self.assertEqual(driver.screen('motion_deblur', pairs, historical, True, 10, 1.02), 'K1_gain_unconfirmed')
-        self.assertEqual(driver.screen('super_resolution', pairs, historical, True, 10, 1.02), 'K1_SR_degradation_unconfirmed')
-        pairs['route_c_minus_scalar'] = quality(-.06, -.01, .02)
-        self.assertEqual(driver.screen('super_resolution', pairs, historical, True, 10, 1.02), 'regression')
+    def test_review_regression_survives_clock_and_k1_control_failures(self):
+        decision = self.screen(route=(-.10, 0., 0.), timing_ratio=1.11)
+        self.assertEqual(decision['verdict'], 'overhead_exceeds_gate')
+        self.assertEqual(decision['flags'], ['overhead_exceeds_gate', 'regression'])
+        decision = self.screen(route=(-.10, 0., 0.), control=(.63, -.01, -.04), timing_ratio=1.)
+        self.assertEqual(decision['verdict'], 'regression')
+        self.assertEqual(decision['flags'], ['regression', 'K1_gain_unconfirmed'])
+        self.assertEqual(decision['k1_unconfirmed_metrics'], ['ssim'])
+
+    def test_motion_nonpositive_gain_in_each_metric_blocks_candidate(self):
+        for index, metric in enumerate(driver.a162.QUALITY):
+            for value in (0., .01 if metric == 'lpips' else -.01):
+                with self.subTest(metric=metric, delta=value):
+                    control = [.63, .03, -.04]
+                    control[index] = value
+                    decision = self.screen(control=control)
+                    self.assertEqual(decision['verdict'], 'K1_gain_unconfirmed')
+                    self.assertEqual(decision['flags'], ['K1_gain_unconfirmed'])
+                    self.assertEqual(decision['k1_unconfirmed_metrics'], [metric])
+
+    def test_three_flags_can_coexist_but_history_preempts_screening(self):
+        values = dict(route=(-.10, 0., 0.), control=(0., -.01, .01), timing_ratio=1.11)
+        decision = self.screen(**values)
+        self.assertEqual(decision['flags'], ['overhead_exceeds_gate', 'regression', 'K1_gain_unconfirmed'])
+        self.assertEqual(decision['k1_unconfirmed_metrics'], ['psnr', 'ssim', 'lpips'])
+        decision = self.screen(**values, history_passed=False)
+        self.assertEqual(decision['verdict'], 'historical_replay_differs')
+        self.assertEqual(decision['flags'], ['historical_replay_differs'])
+        self.assertIsNone(decision['k1_unconfirmed_metrics'])
+
+    def test_frozen_clock_quality_and_motion_retention_cutoffs(self):
+        self.assertEqual(self.screen(route=(.9*.64, .9*.03, -.9*.04), timing_ratio=1.10)['flags'], [])
+        for metric, route in (('psnr', (.9*.64-.0001, .028, -.038)),
+                              ('ssim', (.61, .9*.03-.0001, -.038)),
+                              ('lpips', (.61, .028, -.9*.04+.0001))):
+            with self.subTest(metric=metric):
+                self.assertEqual(self.screen(route=route)['flags'], ['below_screen'])
+        self.assertEqual(self.screen(control=(.7, .03, -.04))['flags'], ['below_screen'])
+        sr = dict(task='super_resolution', control=(-.48, -.045, .011))
+        self.assertEqual(self.screen(route=(.10, 0., 0.), **sr)['flags'], [])
+        self.assertEqual(self.screen(route=(.10-.0001, 0., 0.), **sr)['flags'], ['below_screen'])
+        self.assertEqual(self.screen(route=(-.05, -.002, .003), **sr)['flags'], ['below_screen'])
+
+    @staticmethod
+    def screen(task='motion_deblur', route=(.61, .028, -.038), control=(.63, .03, -.04), **overrides):
+        def quality(values):
+            return {name: dict(mean_delta=value, wins=10, worst={'delta': value})
+                    for name, value in zip(driver.a162.QUALITY, values)}
+
+        pairs = {'route_c_minus_scalar': quality(route), 'K1_minus_scalar': quality(control)}
+        inputs = dict(history_passed=True, active=10, timing_ratio=1.02)
+        return driver.screen(task, pairs, dict(psnr=.64, ssim=.03, lpips=-.04), **(inputs | overrides))
+
+    def test_summary_reports_independent_flags_and_preempts_on_hard_gate(self):
+        scalar = dict(psnr=25., ssim=.7, lpips=.2, raw_mse=.05, physical_rmse=.07)
+        history_k1 = dict(scalar, psnr=25.64, ssim=.73, lpips=.16)
+        sr_control = dict(scalar, psnr=24.52)
+        sr_metrics = dict(scalar=scalar, K1=sr_control, route_c=dict(scalar, psnr=25.2))
+        motion_metrics = dict(scalar=scalar, K1=dict(scalar, ssim=.69, lpips=.21),
+                              route_c=dict(scalar, psnr=24.9))
+        counts = dict.fromkeys(driver.a162.COUNTS, 0)
+        rows = [dict(status='complete', group=f'imagenet_{task}', image=image, metrics=metrics,
+                     traces={'route_c': [{'status': 'ROUTE_C_ACCEPTED', 'reason': 'qualified'}]},
+                     counts=dict.fromkeys(driver.PHASES, counts),
+                     historical_replay={'K1': {'passed': True}, 'scalar': {'passed': True}},
+                     historical_quality=dict(scalar=scalar, K1=history),
+                     seconds=dict(prefix=9., scalar=1., K1=1., route_c=tail))
+                for task, metrics, history, tail in (('super_resolution', sr_metrics, sr_control, 1.),
+                                                     ('motion_deblur', motion_metrics, history_k1, 2.1))
+                for image in driver.IMAGES]
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.object(driver.a162, 'write_csv'),
+            patch.object(driver, 'trace_summary', return_value={}),
+        ):
+            root = Path(folder)
+            status = dict(status='complete', wall_seconds=300.)
+            driver.summarize(root, status, rows, {})
+            report = runner.rules.read(root/'summary.json')
+            self.assertEqual(report['quality_screen'], 'joint_screen_not_met')
+            motion = report['groups']['motion_deblur']
+            self.assertEqual(motion['screen']['flags'], ['overhead_exceeds_gate', 'regression', 'K1_gain_unconfirmed'])
+            self.assertEqual(motion['screen']['verdict'], motion['verdict'])
+            self.assertEqual(motion['screen']['k1_unconfirmed_metrics'], ['psnr', 'ssim', 'lpips'])
+            summary = (root/'SUMMARY.txt').read_text()
+            self.assertIn('Screen flags overhead_exceeds_gate, regression, K1_gain_unconfirmed', summary)
+            self.assertIn('Unconfirmed K1 metrics psnr, ssim, lpips', summary)
+
+            rows[-1]['historical_replay']['K1']['passed'] = False
+            driver.summarize(root, status, rows, {})
+            report = runner.rules.read(root/'summary.json')
+            self.assertEqual(report['quality_screen'], 'joint_screen_not_met')
+            motion = report['groups']['motion_deblur']
+            self.assertEqual(motion['screen']['flags'], ['historical_replay_differs'])
+            self.assertAlmostEqual(motion['paired']['route_c_minus_scalar']['psnr']['mean_delta'], -.10)
+
+            with patch.object(driver, 'screen') as evaluate:
+                driver.summarize(root, dict(status, status='incomplete', error='hard gate failed'), rows, {})
+            evaluate.assert_not_called()
+            report = runner.rules.read(root/'summary.json')
+            self.assertEqual(report['quality_screen'], 'incomplete')
+            for group in report['groups'].values():
+                self.assertEqual(group['verdict'], 'incomplete')
+                self.assertNotIn('screen', group)

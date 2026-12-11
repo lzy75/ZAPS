@@ -11,7 +11,7 @@ ANCESTOR = '638eb6262aeb3a992d431f02f2ac83df8877df37'
 PRESET, PRESETS, IMAGES = a162.PRESET, a162.PRESETS, a162.IMAGES
 ARMS = ('scalar', 'K1', 'route_c')
 PHASES = ('prefix', *ARMS)
-CARD = a162.PROJECTS/'experiment_cards/A163_imagenet_sign_projection_v1.md'
+CARD = a162.PROJECTS/'experiment_cards/A163_imagenet_sign_projection_v2.md'
 REFERENCE = a162.REFERENCE
 REFERENCE_SHA256 = 'fc7913075b1e40ec13eb1413c9a05a5975adfa5d1eac5110c297b825d18e6e2f'
 CONTROLS = dict(arms=list(ARMS), eta='original_K1_secant', step='orthant_projection_then_segment_minimum',
@@ -98,15 +98,41 @@ def verify_budget(rows, total):
 
 
 def screen(task, pairs, old_gain, history_passed, active, timing_ratio):
+    if not history_passed:
+        return dict(verdict='historical_replay_differs', flags=['historical_replay_differs'],
+                    k1_unconfirmed_metrics=None)
+
+    gain = pairs['route_c_minus_scalar']
     control = pairs['K1_minus_scalar']
-    verdict = a162.screen(task, dict(pairs, subband_minus_scalar=pairs['route_c_minus_scalar']),
-                          old_gain, history_passed, active, timing_ratio)
-    if verdict in ('candidate', 'below_screen'):
-        if task == 'super_resolution' and control['psnr']['mean_delta'] >= 0:
-            return 'K1_SR_degradation_unconfirmed'
-        if task == 'motion_deblur' and not (control['ssim']['mean_delta'] > 0 and control['lpips']['mean_delta'] < 0):
-            return 'K1_gain_unconfirmed'
-    return verdict
+    motion = task == 'motion_deblur'
+    psnr, ssim, lpips = (gain[metric] for metric in a162.QUALITY)
+    if motion:
+        directions = {'psnr': 1, 'ssim': 1, 'lpips': -1}
+        unconfirmed = [metric for metric, sign in directions.items()
+                       if sign * control[metric]['mean_delta'] <= 0]
+        meets_target = all(sign * gain[metric]['mean_delta'] >= .9 * max(
+            0., sign * old_gain[metric], sign * control[metric]['mean_delta'])
+            for metric, sign in directions.items())
+        control_flag = 'K1_gain_unconfirmed'
+    else:
+        unconfirmed = ['psnr'] if control['psnr']['mean_delta'] >= 0 else []
+        meets_target = psnr['mean_delta'] >= .10
+        control_flag = 'K1_SR_degradation_unconfirmed'
+
+    worst_case_regression = (psnr['worst']['delta'] < -.25 or ssim['worst']['delta'] < -.02 or
+                             lpips['worst']['delta'] > .03)
+    regression = (worst_case_regression or psnr['mean_delta'] < -.05 or
+                  ssim['mean_delta'] < -.002 or lpips['mean_delta'] > .003)
+    passes_quality = (meets_target and not worst_case_regression and psnr['wins'] >= 7 and
+                      ssim['mean_delta'] >= 0 and lpips['mean_delta'] <= 0)
+    flags = [flag for applies, flag in (
+        (not active, 'scalar_equivalent'),
+        (timing_ratio > 1.10, 'overhead_exceeds_gate'),
+        (regression, 'regression'),
+        (unconfirmed, control_flag),
+        (not passes_quality and not regression, 'below_screen'),
+    ) if applies]
+    return dict(verdict=flags[0] if flags else 'candidate', flags=flags, k1_unconfirmed_metrics=unconfirmed)
 
 
 def trace_summary(points):
