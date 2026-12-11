@@ -107,9 +107,10 @@ class ProjectionTests(unittest.TestCase):
         self.assertIn(1., steps)
 
     def test_exact_fallback_on_probe_rejections_and_hard_input_or_operator_failure(self):
-        for response, reason in (([0., 0.], 'ZERO_PROJECTED_RESPONSE'),
-                                 ([0., float('nan')], 'NONFINITE_PROJECTED_RESPONSE'),
-                                 ([0., -1.], 'NON_DESCENT_DIRECTION')):
+        for call, response, reason in ((6, [0., 0.], 'ZERO_PROJECTED_RESPONSE'),
+                                       (6, [0., float('nan')], 'NONFINITE_PROJECTED_RESPONSE'),
+                                       (6, [0., -1.], 'NON_DESCENT_DIRECTION'),
+                                       (7, [0., float('nan')], 'NONFINITE_CANDIDATE_PROXY')):
             op = LinearOperator([[1., 0.], [0., 1.]])
             h = op.H
             # H(clean), H(q), H(p0), H(scalar), H(g), H(d).
@@ -117,7 +118,7 @@ class ProjectionTests(unittest.TestCase):
 
             def substitute(image):
                 calls.append(image)
-                return torch.tensor(response) if len(calls) == 6 else h(image)
+                return torch.tensor(response) if len(calls) == call else h(image)
 
             with patch.object(op, 'H', side_effect=substitute):
                 out, row, _, args = self.metric_step(op, [1, 1], [-1, 3])
@@ -189,7 +190,7 @@ class ProjectionTests(unittest.TestCase):
             out, detail = native.run_suffix(model, op, y, case, driver.ProjectedCase.native_arm(arm), prefix,
                                             config=cell['sampler'], diagonal=delta)
             stored = torch.load(folder/f'{arm}.pt', weights_only=True, map_location='cpu')
-            self.assertTrue(torch.equal(out, stored))
+            self.assertTrue(torch.equal(out.view(torch.int32), stored.view(torch.int32)))
             self.assertEqual(detail['trace'], row['traces'][arm])
         candidate = torch.load(folder/'route_c.pt', weights_only=True, map_location='cpu')
         self.assertIsInstance(candidate, torch.Tensor)

@@ -77,7 +77,9 @@ def verify_route_ledger(trace, counts, grid, task):
     changes = dict(base_H_actions=net_h, base_adjoint_actions=n, dwt_analysis=2*n, dwt_synthesis=net_synthesis)
     if task == 'super_resolution':
         changes.update(physical_backend_forwards=net_h+n, physical_vjp_attempts=n, physical_vjp_completed=n)
-    baseline = {k: value - changes.get(k, 0) for k, value in counts.items()}
+    baseline = dict(counts)
+    for key, increment in changes.items():
+        baseline[key] -= increment
     runtime.check_budget(baseline, 1, grid, task, trace=[dict(status='CLOSED_SCALAR')])
 
 
