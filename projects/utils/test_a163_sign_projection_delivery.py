@@ -1,11 +1,14 @@
 """Isolated Git fixtures for Route C launch and append-only publication."""
+import re
 import shutil
+import subprocess
 import unittest
 
 from utils import test_a161_scalar_anchor_delivery as shared
 
 LAUNCHER = 'projects/run_a163_sign_projection.sh'
 PUBLISHER = 'projects/utils/sync_a161_scalar_anchor.sh'
+DRAFT = 'projects/reports/20261211_a163_sign_projection/ubuntu_command_draft_v1.md'
 
 
 class ProjectionDeliveryTests(unittest.TestCase):
@@ -14,12 +17,52 @@ class ProjectionDeliveryTests(unittest.TestCase):
     assert_success = shared.DeliveryTests.assert_success
     setUp = shared.DeliveryTests.setUp
 
+    def test_five_line_ubuntu_command_orders_transports_and_locks_detached_pin(self):
+        branch = 'refs/heads/lzy75/imagenet-sign-projection-k1'
+        fixture = self.source/LAUNCHER
+        fixture.write_text('set -eu\n'
+                           'test "$(git -C "$(dirname "$0")/.." rev-parse HEAD)" = "$1"\n'
+                           'test -z "$(git -C "$(dirname "$0")/.." symbolic-ref -q HEAD)"\n'
+                           'printf "bootstrap GPU=%s pin=%s\\n" "$A163_GPU" "$1"\n')
+        self.git('-C', self.source, 'add', LAUNCHER)
+        self.git('-C', self.source, 'commit', '-qm', 'Route C fixture')
+        pin = self.git('-C', self.source, 'rev-parse', 'HEAD')
+        self.git('-C', self.source, 'commit', '-qm', 'Evidence commit', '--allow-empty')
+        self.git('-C', self.source, 'push', '-q', self.remote, f'HEAD:{branch}')
+        cached_head = self.git('-C', self.source, 'rev-parse', 'HEAD')
+        block, = re.findall(r'```bash\n(.*?)\n```', (shared.REPO/DRAFT).read_text(), flags=re.DOTALL)
+        self.assertEqual(len(block.splitlines()), 5)
+        self.assertEqual(subprocess.run(['bash', '-n'], input=block, text=True).returncode, 0)
+        body = re.sub(r'(?m)^pin=[a-f0-9]{40};', f'pin={pin};', block)
+        script = self.root/'ubuntu.sh'
+        script.write_text(body)
+        self.env.pop('A163_GPU', None)
+        for failures, expected, override in (('', ['fetch 22'], {}), ('22', ['fetch 22', 'fetch 443'], {'A163_GPU':'4'}),
+                                             ('22,443', ['fetch 22', 'fetch 443', 'fetch https'], {})):
+            self.trace.write_text('')
+            result = self.invoke(script, FAIL_TRANSPORT=failures, **override)
+            self.assert_success(result)
+            self.assertEqual(self.trace.read_text().splitlines(), expected)
+            self.assertIn(f'bootstrap GPU={override.get("A163_GPU", "1")} pin={pin}', result.stdout)
+        unavailable = self.invoke(script, FAIL_TRANSPORT='22,443,https')
+        self.assertNotEqual(unavailable.returncode, 0)
+        self.assertNotIn('bootstrap GPU=', unavailable.stdout)
+        script.write_text(body.replace(pin, 'a'*40))
+        invalid = self.invoke(script)
+        self.assertNotEqual(invalid.returncode, 0)
+        self.assertNotIn('bootstrap GPU=', invalid.stdout)
+        self.assertEqual(self.git('-C', self.source, 'rev-parse', 'HEAD'), cached_head)
+        self.assertEqual(self.git('-C', self.source, 'status', '--porcelain'), '')
+
     def test_archive_only_three_summaries_and_six_representatives(self):
         run = shared.DeliveryTests.fixture_run(self)
         pngs = {f'representative/imagenet_{task}_00000_{arm}.png'
                 for task in ('super_resolution', 'motion_deblur') for arm in ('scalar', 'K1', 'route_c')}
         for name in pngs:
-            (run/name).write_bytes(name.encode())
+            path = run/name
+            if path.is_symlink():
+                path.unlink()
+            path.write_bytes(name.encode())
         (run/'representative/imagenet_motion_deblur_00001_route_c.png').write_bytes(b'out of scope')
         (run/'route_c.pt').write_bytes(b'private tensor')
         flags = dict(FAIL_TRANSPORT='22,443', EXPECTED_TIMEOUT='180', INJECT_RACE='1')
