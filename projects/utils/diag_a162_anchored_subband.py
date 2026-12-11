@@ -1,6 +1,7 @@
 """A162 ImageNet SR4 and motion paired experiment on the reviewed A161 runner."""
 from collections import Counter
 import csv
+from itertools import combinations
 import math
 from pathlib import Path
 from statistics import mean, median
@@ -165,17 +166,21 @@ def verify_subband_ledger(trace, counts, grid, task, *, legacy_sr=False):
 
 def sampler_adapter(cell, case, config, parent_prefix):
     require(config['subband'] == CONTROLS, 'Frozen A162 controls differ')
+    verify_motion_provenance(case, parent_prefix)
+    return SubbandCase(cell, case, parent_prefix)
+
+
+def verify_motion_provenance(case, parent_prefix):
     if case['task'] == 'motion_deblur':
         archive = case.get('frozen_y_archive')
         require(parent_prefix is None and archive and case.get('observation', {}).get('archive') == archive,
                 f'A114 motion provenance differs for {case["key"]}')
-    return SubbandCase(cell, case, parent_prefix)
 
 
-def finish_case(root, cell, row, adapter):
+def finish_case(root, cell, row, adapter, *, arms=ARMS):
     case = row['case']
-    require(set(row['arms']) == set(ARMS) and all(math.isfinite(arm['metrics'][m])
-            for arm in row['arms'].values() for m in METRICS), 'A162 arm or metric missing')
+    require(set(row['arms']) == set(arms) and all(math.isfinite(arm['metrics'][m])
+            for arm in row['arms'].values() for m in METRICS), 'Paired arm or metric missing')
     row['historical_replay'] = {arm: paired.replay(row['arms'][arm]['metrics'], expected)
                                 for arm, expected in case['historical_quality'].items()}
     paired.finish_case(root, cell, row, adapter)
@@ -192,20 +197,24 @@ def gate_summary(gates):
 
 
 def verify_budget(rows, total):
+    verify_panel_budget(rows, total, PHASES, 'A162')
+
+
+def verify_panel_budget(rows, total, phases, experiment):
     require(tuple((row['case']['task'], row['case']['image_id']) for row in rows) ==
             tuple((task, image) for _, task in PRESETS[PRESET] for image in IMAGES) and
             total['forwards'] == total['forward_attempts'] == 7200 and
             total['optimizer_backward_attempts'] == total['optimizer_backward_completed'] == 240 and
             total['input_vjp_attempts'] == total['input_jvp_attempts'] == 0,
-            'A162 panel or denoiser ledger differs')
+            f'{experiment} panel or denoiser ledger differs')
     for row in rows:
         sr = row['case']['task'] == 'super_resolution'
-        for phase in PHASES:
+        for phase in phases:
             count = row['counts'][phase]
             replays = count['forwards'] - count['optimizer_backward_completed'] if sr else 0
             backend = (count['base_H_actions'] + count['physical_vjp_attempts'] + replays) if sr else 0
             require((count['resizer_backward_replays'], count['physical_backend_forwards']) == (replays, backend),
-                    f'A162 Resizer ledger differs for {row["case"]["key"]}/{phase}')
+                    f'{experiment} Resizer ledger differs for {row["case"]["key"]}/{phase}')
 
 
 def screen(task, pairs, old_gain, history_passed, active, timing_ratio):
@@ -242,12 +251,19 @@ def screen(task, pairs, old_gain, history_passed, active, timing_ratio):
 
 
 def summarize(root, status, rows, config):
+    summarize_panel(root, status, rows, config, title='A162', candidate='subband', screen_cell=screen)
+
+
+def summarize_panel(root, status, rows, config, *, title, candidate, screen_cell, trace_summary=None):
+    arms = ('scalar', 'K1', candidate)
+    phases = ('prefix', *arms)
+    comparisons = tuple((arm, ref) for ref, arm in combinations(arms, 2))
     completed = [row for row in rows if row['status'] == 'complete']
     offline = status.get('gates', {}).get('offline_operator_totals', depth.offline_operator_totals({}))
     report = dict(status, completed_cases=len(completed), planned_cases=20,
-                  study_identity={k: config.get(k) for k in ('code', 'card', 'manifest', 'reference', 'software', 'subband')},
+                  study_identity={k: config.get(k) for k in ('code', 'card', 'manifest', 'reference', 'software', candidate)},
                   total_experiment_seconds=status['wall_seconds'] + status.get('cpu_preflight_seconds', 0.),
-                  completed_sampling_seconds=sum(row['seconds'][phase] for row in completed for phase in PHASES),
+                  completed_sampling_seconds=sum(row['seconds'][phase] for row in completed for phase in phases),
                   configured_per_method=dict(forwards=300, optimizer_backwards=10),
                   configured_per_experiment=dict(forwards=7200, optimizer_backwards=240),
                   sampling_totals={k: sum(count.get(k, 0) for row in rows for count in row.get('counts', {}).values())
@@ -257,7 +273,7 @@ def summarize(root, status, rows, config):
                                 for row in rows if row['status'] != 'complete'],
                   gpu_peak_reserved_bytes=max((row.get('gpu_peak_reserved_bytes', 0) for row in rows), default=0),
                   groups={})
-    lines = [f'A162 ImageNet SR4 and motion | {status["status"]} | {len(completed)}/20',
+    lines = [f'{title} ImageNet SR4 and motion | {status["status"]} | {len(completed)}/20',
              f'Wall seconds {report["total_experiment_seconds"]:.2f} | denoiser {report["sampling_totals"]["forwards"]} '
              f'| optimizer backward {report["sampling_totals"]["optimizer_backward_completed"]}',
              f'Completed-case sampling seconds {report["completed_sampling_seconds"]:.2f}']
@@ -267,34 +283,38 @@ def summarize(root, status, rows, config):
         members = [row for row in completed if row['group'] == f'imagenet_{task}']
         if not members:
             continue
-        pairs = {f'{arm}_minus_{ref}': paired.paired(members, arm, ref) for arm, ref in PAIRS}
-        points = [pt for row in members for pt in row['traces']['subband']]
+        pairs = {f'{arm}_minus_{ref}': paired.paired(members, arm, ref) for arm, ref in comparisons}
+        points = [pt for row in members for pt in row['traces'][candidate]]
         historical = [row['historical_replay'] for row in members]
         old_gain = {m: mean(row['historical_quality']['K1'][m] - row['historical_quality']['scalar'][m]
                             for row in members) for m in QUALITY}
-        ratio = median((r['seconds']['prefix'] + r['seconds']['subband']) /
+        ratio = median((r['seconds']['prefix'] + r['seconds'][candidate]) /
                        (r['seconds']['prefix'] + r['seconds']['scalar']) for r in members)
-        observed = sum(pt['status'] == 'SUBBAND_ACCEPTED' for pt in points)
-        verdict = (screen(task, pairs, old_gain, all(item['passed'] for row in historical for item in row.values()),
+        observed = sum(pt['status'] == f'{candidate.upper()}_ACCEPTED' for pt in points)
+        verdict = (screen_cell(task, pairs, old_gain, all(item['passed'] for row in historical for item in row.values()),
                           observed, ratio) if status['status'] == 'complete' and len(members) == 10 else 'incomplete')
         group = dict(pairs=len(members), quality={arm: {metric: mean(row['metrics'][arm][metric] for row in members)
-                    for metric in METRICS} for arm in ARMS}, paired=pairs, historical_K1_gain=old_gain,
+                    for metric in METRICS} for arm in arms}, paired=pairs, historical_K1_gain=old_gain,
                     historical_reference=members[0].get('historical_reference'),
                     replay_scope=members[0].get('replay_scope'),
                     historical_replay={r['image']: r['historical_replay'] for r in members},
-                    subband_reasons=dict(Counter(pt['reason'] for pt in points)),
+                    **{f'{candidate}_reasons': dict(Counter(pt['reason'] for pt in points))},
                     summed_phase_counts={phase: {k: sum(row['counts'][phase][k] for row in members) for k in COUNTS}
-                                         for phase in PHASES},
-                    mean_phase_seconds={phase: mean(row['seconds'][phase] for row in members) for phase in PHASES},
+                                         for phase in phases},
+                    mean_phase_seconds={phase: mean(row['seconds'][phase] for row in members) for phase in phases},
                     median_paired_full_clock_ratio=ratio, verdict=verdict)
+        if trace_summary is not None:
+            group['coefficient_audit'] = trace_summary(points)
+            group['coefficient_audit_by_image'] = {
+                row['image']: trace_summary(row['traces'][candidate]) for row in members}
         report['groups'][task] = group
-        lines.append(f'{task} | {verdict} | subband/scalar method-equivalent wall ratio {ratio:.4f}')
+        lines.append(f'{task} | {verdict} | {candidate}/scalar method-equivalent wall ratio {ratio:.4f}')
         fields = ('base_H_actions', 'base_adjoint_actions', 'physical_backend_forwards',
                   'resizer_backward_replays', 'physical_vjp_completed')
         lines.append('  Sampling totals H / Ht / Resizer forwards / Resizer backward replays / physical VJP')
         prefix_cost = group['summed_phase_counts']['prefix']
         lines.append('  shared prefix ' + ' / '.join(str(prefix_cost[key]) for key in fields))
-        for arm in ARMS:
+        for arm in arms:
             phase = group['summed_phase_counts'][arm]
             values = ' / '.join(f'{group["quality"][arm][m]:.6f}' for m in QUALITY)
             lines.append(f'  {arm} PSNR / SSIM / LPIPS {values} | ' +
@@ -315,16 +335,16 @@ def summarize(root, status, rows, config):
     lines.append(f'Joint quality screen {report["quality_screen"]}')
     paired.save(root/'summary.json', report)
     (root/'SUMMARY.txt').write_text('\n'.join(lines) + '\n')
-    write_csv(root, completed)
+    write_csv(root, completed, arms=arms, phases=phases, comparisons=comparisons)
 
 
-def write_csv(root, rows):
+def write_csv(root, rows, *, arms=ARMS, phases=PHASES, comparisons=PAIRS):
     fields = ('case', 'group', 'image', 'image_sha256', 'observation_sha256', 'prefix_sha256',
               'initial_sha256', 'entry_cpu_rng_sha256', 'entry_cuda_rng_sha256',
               'final_cpu_rng_sha256', 'final_cuda_rng_sha256', 'prefix_seconds', 'wall_seconds',
-              *(f'{arm}_{m}' for arm in ARMS for m in (*METRICS, 'seconds')),
-              *(f'{arm}_{k}' for arm in PHASES for k in COUNTS),
-              *(f'{arm}_minus_{ref}_{m}' for arm, ref in PAIRS for m in METRICS))
+              *(f'{arm}_{m}' for arm in arms for m in (*METRICS, 'seconds')),
+              *(f'{arm}_{k}' for arm in phases for k in COUNTS),
+              *(f'{arm}_minus_{ref}_{m}' for arm, ref in comparisons for m in METRICS))
     with (root/'paired_per_image.csv').open('w', newline='') as stream:
         writer = csv.writer(stream)
         writer.writerow(fields)
@@ -336,6 +356,6 @@ def write_csv(root, rows):
                             [row['observation']['y']['sha256'], pair['prefix_artifact'], pair['initial_noise']['sha256'],
                              pair['entry_cpu_rng']['sha256'], entry_cuda, pair['final_cpu_rng']['sha256'], final_cuda,
                              row['seconds']['prefix'], row['wall_seconds']] +
-                            [item for arm in ARMS for item in (*[row['metrics'][arm][m] for m in METRICS], row['seconds'][arm])] +
-                            [row['counts'][arm][k] for arm in PHASES for k in COUNTS] +
-                            [row['metrics'][arm][m] - row['metrics'][ref][m] for arm, ref in PAIRS for m in METRICS])
+                            [item for arm in arms for item in (*[row['metrics'][arm][m] for m in METRICS], row['seconds'][arm])] +
+                            [row['counts'][arm][k] for arm in phases for k in COUNTS] +
+                            [row['metrics'][arm][m] - row['metrics'][ref][m] for arm, ref in comparisons for m in METRICS])

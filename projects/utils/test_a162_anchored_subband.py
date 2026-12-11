@@ -252,6 +252,9 @@ class SubbandTests(unittest.TestCase):
                 driver.imagenet_artifacts(root, case)
 
     def test_production_first_image_routes_and_30_step_ledgers(self):
+        self.check_production(driver, 'anchored-subband', 'subband')
+
+    def check_production(self, experiment, stage, candidate, *, candidate_adjoints=30, check_archived=None):
         from PIL import Image
         from modules import main_single
         from modules.diffusion_model import ImageNetDiffusionModel
@@ -260,8 +263,8 @@ class SubbandTests(unittest.TestCase):
         size = 32
         pin = runner.git('rev-parse', 'HEAD')
         identity = dict(commit=pin, tree=runner.git('rev-parse', 'HEAD^{tree}'), baseline=runner.BASE)
-        driver.validate_identity(SimpleNamespace(preset=driver.PRESET), identity, runner.git)
-        reference = runner.rules.read(driver.REFERENCE)
+        experiment.validate_identity(SimpleNamespace(preset=experiment.PRESET), identity, runner.git)
+        reference = runner.rules.read(experiment.REFERENCE)
         quality = dict(psnr=20., ssim=.5, lpips=.2, raw_mse=.04)
         build_operator = driver.runtime.make_operator
         init_model = ImageNetDiffusionModel.__init__
@@ -340,7 +343,7 @@ class SubbandTests(unittest.TestCase):
             config = dict(code=identity, preset=driver.PRESET, cells=cells, checkpoints={'imagenet': image_id},
                           models={'imagenet': ImageNetDiffusionModel.MODEL_CONFIG}, model_library={},
                           software={'torch': str(torch.__version__)}, imagenet_parent=str(parent),
-                          subband=driver.CONTROLS)
+                          **{candidate: experiment.CONTROLS})
             config_path = root/'resolved_config.json'
             runner.rules.write(config_path, config)
             runner.rules.write(root/'status.json', dict(status='preflight_passed', wall_seconds=1.,
@@ -348,7 +351,7 @@ class SubbandTests(unittest.TestCase):
             runner.rules.write(root/'gate.json', dict(preflight='passed',
                                metrics=dict(backbone=image_id, calibration=image_id),
                                cpu_observations=cpu_observations))
-            argv = ['entry', 'anchored-subband', 'run', '--root', tmp, '--pin', pin,
+            argv = ['entry', stage, 'run', '--root', tmp, '--pin', pin,
                     '--preset', driver.PRESET, '--gpu', '1']
             network = Network()
             network.register_parameter('weight', torch.nn.Parameter(torch.tensor(1.)))
@@ -361,8 +364,8 @@ class SubbandTests(unittest.TestCase):
                 patch.object(p0, 'model_library', return_value={}),
                 patch.object(p0, 'metrics', side_effect=lambda *_: dict(quality)),
                 patch.object(driver.runtime, 'make_operator', side_effect=cpu_operator),
-                patch.object(driver, 'imagenet_artifacts', wraps=driver.imagenet_artifacts) as parent_read,
-                patch.object(driver, 'verify_budget') as budget,
+                patch.object(experiment, 'imagenet_artifacts', wraps=driver.imagenet_artifacts) as parent_read,
+                patch.object(experiment, 'verify_budget') as budget,
                 patch.object(ImageNetDiffusionModel, '__init__', init_cpu_model),
                 patch.object(ImageNetDiffusionModel, '_load_model', return_value=network),
                 patch.object(torch.Tensor, 'to', cpu_tensor),
@@ -384,22 +387,25 @@ class SubbandTests(unittest.TestCase):
             for row in rows:
                 is_sr = row['case']['task'] == 'super_resolution'
                 phase = row['counts']
-                self.assertEqual([phase[arm]['base_adjoint_actions'] for arm in driver.ARMS], [30, 60, 30])
-                self.assertEqual([phase[arm]['physical_vjp_completed'] for arm in driver.ARMS],
-                                 [30, 60, 30] if is_sr else [0, 0, 0])
-                self.assertEqual([phase[arm]['resizer_backward_replays'] for arm in driver.ARMS],
+                adjoints = [30, 60, candidate_adjoints]
+                self.assertEqual([phase[arm]['base_adjoint_actions'] for arm in experiment.ARMS], adjoints)
+                self.assertEqual([phase[arm]['physical_vjp_completed'] for arm in experiment.ARMS],
+                                 adjoints if is_sr else [0, 0, 0])
+                self.assertEqual([phase[arm]['resizer_backward_replays'] for arm in experiment.ARMS],
                                  [29]*3 if is_sr else [0]*3)
                 self.assertEqual(phase['scalar']['base_H_actions'], 91)
-                self.assertLessEqual(phase['subband']['base_H_actions'], 211)
-                print('A162 production CPU', row['case']['task'],
+                self.assertLessEqual(phase[candidate]['base_H_actions'], 211)
+                print(stage, 'production CPU', row['case']['task'],
                       {arm: [phase[arm][field] for field in ('base_H_actions', 'base_adjoint_actions',
                           'physical_backend_forwards', 'resizer_backward_replays', 'physical_vjp_completed')]
-                       for arm in driver.ARMS}, flush=True)
-                for arm in driver.ARMS:
+                       for arm in experiment.ARMS}, flush=True)
+                for arm in experiment.ARMS:
                     self.assertEqual([phase[arm][key] for key in ('forwards', 'optimizer_backward_completed',
                                      'input_vjp_attempts', 'input_jvp_attempts')], [30, 1, 0, 0])
-            panel = [dict(row, case=dict(row['case'], image_id=image)) for row in rows for image in driver.IMAGES]
-            driver.verify_budget(panel, {key: 10 * value for key, value in total.items()})
+                if check_archived is not None:
+                    check_archived(root, row, size, cells[0 if is_sr else 1], kernel, network)
+            panel = [dict(row, case=dict(row['case'], image_id=image)) for row in rows for image in experiment.IMAGES]
+            experiment.verify_budget(panel, {key: 10 * value for key, value in total.items()})
             report = runner.rules.read(root/'summary.json')
             self.assertEqual((report['completed_cases'], report['phase']), (2, 'verify_budget'))
             self.assertGreater(report['completed_sampling_seconds'], 0.)
@@ -408,7 +414,7 @@ class SubbandTests(unittest.TestCase):
             self.assertEqual(tuple(report['offline_operator_totals']['target'].values()), (8, 8, 11, 10, 10))
             self.assertEqual(len(list((root/'representative').glob('*.png'))), 6)
             csv_rows = list(csv.DictReader((root/'paired_per_image.csv').read_text().splitlines()))
-            self.assertEqual([int(row['subband_resizer_backward_replays']) for row in csv_rows], [29, 0])
+            self.assertEqual([int(row[f'{candidate}_resizer_backward_replays']) for row in csv_rows], [29, 0])
             summary = (root/'SUMMARY.txt').read_text()
             self.assertIn('Resizer backward replays', summary)
             self.assertIn('Offline gates H / Ht', summary)

@@ -18,7 +18,8 @@ REAL_GIT = shutil.which('git')
 GIT_SHIM = '''#!/usr/bin/env python3
 import os, pathlib, subprocess, sys
 a = sys.argv[1:]
-urls = {'git@github.com:lzy75/ZAPS.git': '22', 'ssh://git@ssh.github.com:443/lzy75/ZAPS.git': '443',
+urls = {'git@github.com:lzy75/ZAPS.git': '22', 'ssh://git@github.com:22/lzy75/ZAPS.git': '22',
+        'ssh://git@ssh.github.com:443/lzy75/ZAPS.git': '443',
         'https://github.com/lzy75/ZAPS.git': 'https'}
 for n, url in enumerate(a):
     if url in urls:

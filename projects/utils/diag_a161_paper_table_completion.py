@@ -384,7 +384,7 @@ def production_p0(args, root, cfg, gates, execution, experiment=None):
 
 def parser():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('stage', choices=('p0','anchor','sr-diag-k248','anchored-subband'))
+    ap.add_argument('stage', choices=('p0','anchor','sr-diag-k248','anchored-subband','sign-projection'))
     ap.add_argument('phase', choices=('preflight','run'))
     ap.add_argument('--root', type=Path, required=True, help=f'Run directory under {DEFAULT_ROOT}')
     ap.add_argument('--gpu')
@@ -413,6 +413,8 @@ def main():
         from utils import diag_a161_sr_diag_k248 as experiment
     elif stage_dir == 'anchored-subband':
         from utils import diag_a162_anchored_subband as experiment
+    elif stage_dir == 'sign-projection':
+        from utils import diag_a163_sign_projection as experiment
     root = parent if paired else parent/stage_dir
     parent.mkdir(parents=True, exist_ok=True)
     with exclusive(parent/f'{stage_dir}.lock'):
@@ -430,7 +432,7 @@ def main():
             allowed = ('preflight_passed',) if paired else ('preflight_passed','complete')
             rules.require(gates.get('preflight')=='passed' and previous['status'] in allowed,
                           'Preflight or previous production failed. Preserve it and choose a new run ID.')
-        journal = dict(experiment='A162' if stage_dir == 'anchored-subband' else 'A161',
+        journal = dict(experiment={'anchored-subband': 'A162', 'sign-projection': 'A163'}.get(stage_dir, 'A161'),
                        stage=args.stage, phase=args.phase,
                        started=time_utc(), status='running')
         execution = dict(rows=[], failed_row=None, operation='setup', active_case=None)
@@ -442,7 +444,7 @@ def main():
             print(f'{journal["experiment"]} {args.stage.upper()} {args.phase.upper()} {root}', flush=True)
             if paired:
                 rules.require(args.pin == identity['commit'], 'Paired execution requires the fixed reviewed SHA')
-            if stage_dir in ('sr-diag-k248', 'anchored-subband'):
+            if stage_dir in ('sr-diag-k248', 'anchored-subband', 'sign-projection'):
                 experiment.validate_identity(args, identity, git)
             if args.phase=='preflight' and paired:
                 experiment.prepare(args, root, gates, execution, identity)

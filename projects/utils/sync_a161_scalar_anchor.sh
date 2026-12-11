@@ -39,6 +39,13 @@
             representatives=(imagenet_super_resolution_00000 imagenet_motion_deblur_00000)
             arms=(scalar K1 subband)
             ;;
+        sign-projection)
+            experiment=A163
+            study=diag_a163_sign_projection
+            title='ImageNet sign-projected K1'
+            representatives=(imagenet_super_resolution_00000 imagenet_motion_deblur_00000)
+            arms=(scalar K1 route_c)
+            ;;
         *) exit 64 ;;
     esac
     destination=synced_results/$study/$run_id
@@ -72,7 +79,7 @@
 
     # Retry on the newest tip, including after concurrent non-fast-forward rejection.
     for round in 1 2 3; do
-        for transport in 'git@github.com:lzy75/ZAPS.git' 'ssh://git@ssh.github.com:443/lzy75/ZAPS.git' 'https://github.com/lzy75/ZAPS.git'; do
+        for transport in 'ssh://git@github.com:22/lzy75/ZAPS.git' 'ssh://git@ssh.github.com:443/lzy75/ZAPS.git' 'https://github.com/lzy75/ZAPS.git'; do
             printf 'A161 sync attempt %s via %s (%ss per Git operation)\n' "$round" "$transport" "$sync_timeout"
             if ! timeout -k 5 "$sync_timeout" git -c http.version=HTTP/1.1 -c http.https://github.com/lzy75/ZAPS.git.proxy= \
                 fetch --depth=1 --no-tags --progress "$transport" "$ref"; then continue; fi
