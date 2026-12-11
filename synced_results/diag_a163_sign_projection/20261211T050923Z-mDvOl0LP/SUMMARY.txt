@@ -1,0 +1,39 @@
+A163 ImageNet SR4 and motion | complete | 20/20
+Wall seconds 1640.47 | denoiser 7200 | optimizer backward 240
+Completed-case sampling seconds 1557.39
+super_resolution | regression | route_c/scalar method-equivalent wall ratio 1.0092
+  Screen flags regression
+  Sampling totals H / Ht / Resizer forwards / Resizer backward replays / physical VJP
+  shared prefix 2790 / 2700 / 8100 / 2610 / 2700
+  scalar PSNR / SSIM / LPIPS 22.924711 / 0.633501 / 0.444894 | 910 / 300 / 1500 / 290 / 300
+  K1 PSNR / SSIM / LPIPS 22.440112 / 0.588307 / 0.456359 | 1790 / 600 / 2680 / 290 / 600
+  route_c PSNR / SSIM / LPIPS 22.445199 / 0.588780 / 0.455623 | 2080 / 600 / 2970 / 290 / 600
+  K1_minus_scalar psnr -0.484599 1/0/9 worst 00004 -1.360022
+  K1_minus_scalar ssim -0.045194 0/0/10 worst 00004 -0.100908
+  K1_minus_scalar lpips +0.011465 4/0/6 worst 00004 +0.090503
+  route_c_minus_scalar psnr -0.479512 1/0/9 worst 00004 -1.343925
+  route_c_minus_scalar ssim -0.044721 0/0/10 worst 00004 -0.099666
+  route_c_minus_scalar lpips +0.010729 4/0/6 worst 00004 +0.088664
+  route_c_minus_K1 psnr +0.005087 9/0/1 worst 00007 -0.001259
+  route_c_minus_K1 ssim +0.000474 10/0/0 worst 00009 +0.000058
+  route_c_minus_K1 lpips -0.000736 9/0/1 worst 00009 +0.000010
+motion_deblur | below_screen | route_c/scalar method-equivalent wall ratio 1.0076
+  Screen flags below_screen
+  Sampling totals H / Ht / Resizer forwards / Resizer backward replays / physical VJP
+  shared prefix 2790 / 2700 / 0 / 0 / 0
+  scalar PSNR / SSIM / LPIPS 20.352231 / 0.522514 / 0.529837 | 910 / 300 / 0 / 0 / 0
+  K1 PSNR / SSIM / LPIPS 20.992200 / 0.556030 / 0.483021 | 1810 / 600 / 0 / 0 / 0
+  route_c PSNR / SSIM / LPIPS 20.865496 / 0.550347 / 0.486298 | 2110 / 600 / 0 / 0 / 0
+  K1_minus_scalar psnr +0.639970 10/0/0 worst 00005 +0.070687
+  K1_minus_scalar ssim +0.033516 10/0/0 worst 00006 +0.009367
+  K1_minus_scalar lpips -0.046817 10/0/0 worst 00005 -0.010323
+  route_c_minus_scalar psnr +0.513265 10/0/0 worst 00006 +0.034416
+  route_c_minus_scalar ssim +0.027833 10/0/0 worst 00006 +0.002583
+  route_c_minus_scalar lpips -0.043539 10/0/0 worst 00005 -0.009042
+  route_c_minus_K1 psnr -0.126704 0/0/10 worst 00004 -0.346933
+  route_c_minus_K1 ssim -0.005682 1/0/9 worst 00007 -0.009527
+  route_c_minus_K1 lpips +0.003278 3/0/7 worst 00007 +0.018702
+Offline gates H / Ht / Resizer forwards / physical VJP attempts / completed
+  cpu: 80 / 40 / 70 / 60 / 60
+  target: 26 / 44 / 56 / 46 / 46
+Joint quality screen joint_screen_not_met
