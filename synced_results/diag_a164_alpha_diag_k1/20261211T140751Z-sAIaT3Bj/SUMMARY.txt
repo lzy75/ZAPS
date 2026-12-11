@@ -1,0 +1,39 @@
+A164 ImageNet SR4 and motion | complete | 20/20
+Wall seconds 1529.19 | denoiser 7200 | optimizer backward 240
+Completed-case sampling seconds 1454.45
+super_resolution | regression | alpha_k1/scalar method-equivalent wall ratio 1.0079
+  Screen flags regression
+  Sampling totals H / Ht / Resizer forwards / Resizer backward replays / physical VJP
+  shared prefix 2790 / 2700 / 8100 / 2610 / 2700
+  scalar PSNR / SSIM / LPIPS 22.924711 / 0.633501 / 0.444894 | 910 / 300 / 1500 / 290 / 300
+  K1 PSNR / SSIM / LPIPS 22.440112 / 0.588307 / 0.456359 | 1790 / 600 / 2680 / 290 / 600
+  alpha_k1 PSNR / SSIM / LPIPS 22.902793 / 0.631437 / 0.445496 | 1790 / 600 / 2680 / 290 / 600
+  K1_minus_scalar psnr -0.484599 1/0/9 worst 00004 -1.360022
+  K1_minus_scalar ssim -0.045194 0/0/10 worst 00004 -0.100908
+  K1_minus_scalar lpips +0.011465 4/0/6 worst 00004 +0.090503
+  alpha_k1_minus_scalar psnr -0.021917 0/0/10 worst 00004 -0.065978
+  alpha_k1_minus_scalar ssim -0.002064 0/0/10 worst 00004 -0.004224
+  alpha_k1_minus_scalar lpips +0.000602 4/0/6 worst 00002 +0.007216
+  alpha_k1_minus_K1 psnr +0.462682 9/0/1 worst 00009 -0.481533
+  alpha_k1_minus_K1 ssim +0.043131 10/0/0 worst 00009 +0.003929
+  alpha_k1_minus_K1 lpips -0.010863 6/0/4 worst 00006 +0.047076
+motion_deblur | below_screen | alpha_k1/scalar method-equivalent wall ratio 1.0051
+  Screen flags below_screen
+  Sampling totals H / Ht / Resizer forwards / Resizer backward replays / physical VJP
+  shared prefix 2790 / 2700 / 0 / 0 / 0
+  scalar PSNR / SSIM / LPIPS 20.352231 / 0.522514 / 0.529837 | 910 / 300 / 0 / 0 / 0
+  K1 PSNR / SSIM / LPIPS 20.992200 / 0.556030 / 0.483021 | 1810 / 600 / 0 / 0 / 0
+  alpha_k1 PSNR / SSIM / LPIPS 20.361319 / 0.522560 / 0.531414 | 1810 / 600 / 0 / 0 / 0
+  K1_minus_scalar psnr +0.639970 10/0/0 worst 00005 +0.070687
+  K1_minus_scalar ssim +0.033516 10/0/0 worst 00006 +0.009367
+  K1_minus_scalar lpips -0.046817 10/0/0 worst 00005 -0.010323
+  alpha_k1_minus_scalar psnr +0.009088 4/0/6 worst 00003 -0.068305
+  alpha_k1_minus_scalar ssim +0.000046 5/0/5 worst 00003 -0.010313
+  alpha_k1_minus_scalar lpips +0.001576 5/0/5 worst 00005 +0.025177
+  alpha_k1_minus_K1 psnr -0.630882 0/0/10 worst 00004 -1.612876
+  alpha_k1_minus_K1 ssim -0.033470 0/0/10 worst 00009 -0.053579
+  alpha_k1_minus_K1 lpips +0.048393 0/0/10 worst 00007 +0.151195
+Offline gates H / Ht / Resizer forwards / physical VJP attempts / completed
+  cpu: 80 / 40 / 70 / 60 / 60
+  target: 26 / 44 / 56 / 46 / 46
+Joint quality screen joint_screen_not_met
