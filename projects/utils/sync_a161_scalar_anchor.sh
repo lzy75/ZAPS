@@ -46,6 +46,13 @@
             representatives=(imagenet_super_resolution_00000 imagenet_motion_deblur_00000)
             arms=(scalar K1 route_c)
             ;;
+        alpha-diag)
+            experiment=A164
+            study=diag_a164_alpha_diag_k1
+            title='ImageNet diagonal multiplier alpha K1'
+            representatives=(imagenet_super_resolution_00000 imagenet_motion_deblur_00000)
+            arms=(scalar K1 alpha_k1)
+            ;;
         *) exit 64 ;;
     esac
     destination=synced_results/$study/$run_id
