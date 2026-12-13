@@ -239,7 +239,8 @@ def plot(root, rows):
                                 if row['image'] == image and row['arm'] == arm] for image in ARCHIVED])
             for line in series:
                 axis.plot(x, line, color=colors[arm], alpha=.15, linewidth=.9)
-            axis.plot(x, np.nanmedian(series, axis=0), color=colors[arm], label=arm)
+            median = np.ma.median(np.ma.masked_invalid(series), axis=0).filled(np.nan)
+            axis.plot(x, median, color=colors[arm], label=arm)
         axis.axvspan(LATE, 30, color='#ddd', alpha=.3)
         axis.axhline(1 if 'residual' in column or 'gamma' in column else 0, color='#666', linestyle='--')
         axis.set_ylabel(label)
