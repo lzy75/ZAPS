@@ -123,7 +123,8 @@ class K1ControlsTests(unittest.TestCase):
             matches = dict(initial='fixture-rng', entry_cpu_rng='fixture-rng', entry_cuda_rng='',
                            final_cpu_rng='fixture-rng', final_cuda_rng='')
             quality = dict(psnr=20., ssim=.5, lpips=.2, raw_mse=.04)
-            case = dict(key='fixture', image_id='00001', a164_y_sha256='frozen-y', a164_rng=matches,
+            case = dict(key='fixture', image_id='00001', task='motion_deblur',
+                        a164_y_sha256='frozen-y', a164_rng=matches,
                         historical_quality={'scalar': quality, 'K1': quality})
             cell = dict(reference={'archive_commit': 'fixture-inputs'}, cases=[dict(image_id='00000')],
                         kernel=None)
