@@ -134,10 +134,11 @@ def verify_trace(arm, trace, grid, measurements):
     return updates
 
 
-def validate_counts(count, forwards, backwards, grid, sr):
+def validate_counts(count, forwards, backwards, grid, sr, *, calls=None):
     from utils.diag_shared_prefix_feedback import validate
     validate(count, forwards, backwards)
-    protocol.require(count['calls'] == grid * (forwards // len(grid)), 'A114 denoiser grid differs')
+    expected = grid * (forwards // len(grid)) if calls is None else calls
+    protocol.require(count['calls'] == expected, 'A114 denoiser grid differs')
     if 'physical_vjp_attempts' in count:
         physical = count['base_adjoint_actions'] if sr else 0
         protocol.require(count['physical_vjp_attempts'] == count['physical_vjp_completed'] == physical,
@@ -461,7 +462,7 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
     steps = len(grid)
     protocol.write(record, journal)
 
-    def run_phase(name, operation, forwards, backwards):
+    def run_phase(name, operation, forwards, backwards, *, calls=None):
         journal['phase'] = name
         op = build(case, model.device, mask, size=truth.shape[-1], kernel=kernel)
         try:
@@ -471,7 +472,7 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
                 result, seconds = clock.clocks(sync, lambda: operation(op))
         finally:
             protocol.write(record, journal)
-        validate_counts(count, forwards, backwards, grid, sr)
+        validate_counts(count, forwards, backwards, grid, sr, calls=calls)
         return result, seconds
 
     # Both stages use A102's native prefix and original suffix entry points.
@@ -500,9 +501,14 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
         diagonal = experiment.diagonal(arm) if experiment else None
         response_update = getattr(experiment, 'response_update', None)
         opts = {'response_update': response_update(arm)} if response_update else {}
+        next_policy = getattr(experiment, 'next_policy', None)
+        calls = None
+        if next_policy is not None:
+            opts['next_update'], calls = next_policy(arm)
+        suffix_forwards = len(calls) if calls is not None else steps
         (output, detail), seconds = run_phase(
             arm, lambda op: runtime.run_suffix(model, op, y, case, native_arm, prefix,
-                                               config=proto, check=check_entry, diagonal=diagonal, **opts), steps, 1)
+                                               config=proto, check=check_entry, diagonal=diagonal, **opts), suffix_forwards, 1, calls=calls)
         updates = (experiment.verify_suffix(arm, detail['trace'], counts[arm], observation_meta)
                    if experiment else verify_trace(arm, detail['trace'], grid, observation_meta['effective_measurements']))
         if detail['trace']:
@@ -539,7 +545,7 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
         torch.save(output, output_path)
         art.update({p.name:protocol.digest(p) for p in (trace_path, output_path)})
         arms[arm] = dict(metrics=quality, metric_seconds=metric_seconds, suffix_seconds=seconds,
-            method_equivalent_seconds=prefix_seconds+seconds, method_equivalent_forwards=300,
+            method_equivalent_seconds=prefix_seconds+seconds, method_equivalent_forwards=9 * steps + suffix_forwards,
             method_equivalent_optimizer_backwards=10, observation_mse=detail['loss'],
             accepted_direction_steps=updates, original_module_counts=detail['module_counts'])
         if experiment:

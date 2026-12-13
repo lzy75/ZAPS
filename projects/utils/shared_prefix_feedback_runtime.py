@@ -41,7 +41,7 @@ def train_prefix(model, operator, y, case, *, config=None, check=None):
                 losses=losses, nfe_counter=nfe[0])
 
 
-def _custom_suffix(zaps, y, initial, arm, *, diagonal=None, response_update=None):
+def _custom_suffix(zaps, y, initial, arm, *, diagonal=None, response_update=None, next_update=None):
     import torch
     from modules.zaps_algorithm import ddpm_posterior_step
     x = initial.to(zaps.device); ab = zaps.dm.alphas_cumprod; trace = []
@@ -73,6 +73,8 @@ def _custom_suffix(zaps, y, initial, arm, *, diagonal=None, response_update=None
             else:
                 delta, detail, module = response_update(*args, clean_response=clean_response)
         else: raise ValueError('Unknown custom suffix')
+        if next_update is not None and t in next_update[0]:
+            delta, detail['next_response'] = next_update[1](zaps, y, uncond, delta, t, s, i - 1, module)
         x = uncond+delta
         if not torch.isfinite(x).all(): raise RuntimeError('Nonfinite A102 suffix')
         trace.append(dict(step=k,t=t,next_t=s,**detail))
@@ -80,7 +82,7 @@ def _custom_suffix(zaps, y, initial, arm, *, diagonal=None, response_update=None
 
 
 def run_suffix(model, operator, y, case, arm, prefix, *, config=None, check=None, diagonal=None,
-               response_update=None):
+               response_update=None, next_update=None):
     """Replay one final epoch from the exact same learned entry and RNG."""
     import torch
     import torch.nn.functional as F
@@ -103,7 +105,7 @@ def run_suffix(model, operator, y, case, arm, prefix, *, config=None, check=None
         trace, module = [], {}
     else:
         output, trace, module = _custom_suffix(zaps, y, initial, arm, diagonal=diagonal,
-                                              response_update=response_update)
+                                              response_update=response_update, next_update=next_update)
     measurement = zaps.A.H(output)
     loss = F.mse_loss(measurement, y); loss.backward()
     torch.nn.utils.clip_grad_norm_([zaps.zeta,zaps.D], max_norm=1.); optimizer.step()
