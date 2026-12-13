@@ -480,7 +480,7 @@ git apply --whitespace=nowarn - <<'A167_PATCH'
 -    a162.summarize_panel(root, status, rows, config, title='A164', candidate='alpha_k1',
 -                        screen_cell=screen, trace_summary=trace_summary)
 +    from utils.paper_clock_alignment import write
-+    points = [dict(pt, image=row['case']['image_id']) for row in rows if row['status'] == 'complete'
++    points = [dict(pt, image=row['image']) for row in rows if row['status'] == 'complete'
 +              for pt in row['traces']['split_alpha_k1'] if 'probe' in pt]
 +    require(status['status'] != 'complete' or len(points) == 9, 'A167 requires exactly nine probe positions')
 +    report = dict(status=status['status'], points=points,
