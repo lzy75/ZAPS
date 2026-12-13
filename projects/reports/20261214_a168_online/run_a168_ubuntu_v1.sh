@@ -253,7 +253,7 @@ git apply --whitespace=nowarn - <<'A168_PATCH'
              return fallback('ZERO_PROXY_GRADIENT')
  
          c_double = c.detach().double()
-@@ -79,6 +91,32 @@
+@@ -79,6 +91,36 @@
          c_scale = max(c_max, C_SCALE_FLOOR)
          point['c_scale'] = c_scale
          c_tilde = c_double / c_scale
@@ -281,12 +281,16 @@ git apply --whitespace=nowarn - <<'A168_PATCH'
 +            if applied is None:
 +                return fallback('NO_COMMON_STEP')
 +            point.update(status='ONLINE_APPLIED', reason='BOTH_HALVES_DESCEND')
-+            anchor = gamma * q
-+            return applied + (anchor - anchor.detach()), point, counts
++            with torch.set_grad_enabled(grad_enabled):
++                anchor = gamma * q
++                delta = applied + (anchor - anchor.detach())
++                require(delta.requires_grad == (grad_enabled and q.requires_grad),
++                        'A168 online update severed the scalar derivative bridge')
++                return delta, point, counts
          direction_double = (c_tilde * c_tilde) * gradient.detach().double()
          if not bool(torch.isfinite(direction_double).all()):
              return fallback('NONFINITE_DIRECTION')
-@@ -96,7 +134,8 @@
+@@ -96,7 +138,8 @@
          # H is linear. Evaluating H(W^T v / sqrt(alpha_bar)) directly avoids secant cancellation.
          point['curvature_H'] = 1
          response = _informative(op.H(synthesize(direction) / scale), op).double()
@@ -296,7 +300,7 @@ git apply --whitespace=nowarn - <<'A168_PATCH'
          point['curvature'] = curvature
          if not math.isfinite(curvature):
              return fallback('NONFINITE_CURVATURE')
-@@ -131,6 +170,12 @@
+@@ -131,6 +174,12 @@
          point['proposed_proxy'] = final
          if not final < anchor_proxy:
              return fallback('MEASURED_PROXY_NOT_DESCENT')
