@@ -367,7 +367,7 @@ def metric_gate(truth):
 
 
 @contextmanager
-def phase_counters(model, op):
+def phase_counters(model, op, *, response_ad=False):
     """Separate explicit physical pullbacks from score-input derivative calls."""
     import torch
     import torch._dynamo  # Initialize Adam dependencies before instrumenting autograd.
@@ -379,6 +379,7 @@ def phase_counters(model, op):
         base = getattr(op, 'base', op)
         count['native_mapping_actions'] = 0
         physical = False
+        grad_depth = 0
         forwarding = False
         forward, transpose, grad = op.H, base.transpose, torch.autograd.grad
 
@@ -403,6 +404,19 @@ def phase_counters(model, op):
                 physical = False
 
         def autograd_grad(*args, **kwargs):
+            nonlocal grad_depth
+            if not physical and response_ad:
+                kind = 'checkpoint_nested_grad' if grad_depth else 'audited_response_grad'
+                key = kind + '_attempts'
+                count[key] = count.get(key, 0) + 1
+                grad_depth += 1
+                try:
+                    result = grad(*args, **kwargs)
+                finally:
+                    grad_depth -= 1
+                key = kind + '_completed'
+                count[key] = count.get(key, 0) + 1
+                return result
             if not physical:
                 count['input_vjp_attempts'] += 1
                 raise RuntimeError('A114 suffix performed an unexpected explicit score-input VJP')
@@ -427,7 +441,20 @@ def phase_counters(model, op):
             stack.enter_context(patch.object(op, 'transpose', counted(op.transpose, 'native_mapping_actions')))
         stack.enter_context(patch.object(torch.autograd, 'grad', autograd_grad))
         stack.enter_context(patch.object(torch.autograd.functional, 'jvp', reject_jvp))
-        stack.enter_context(patch.object(torch.func, 'jvp', reject_jvp))
+        if response_ad:
+            jvp = torch.func.jvp
+
+            def audit_jvp(*args, **kwargs):
+                key = 'audited_response_jvp_attempts'
+                count[key] = count.get(key, 0) + 1
+                result = jvp(*args, **kwargs)
+                key = 'audited_response_jvp_completed'
+                count[key] = count.get(key, 0) + 1
+                return result
+
+            stack.enter_context(patch.object(torch.func, 'jvp', audit_jvp))
+        else:
+            stack.enter_context(patch.object(torch.func, 'jvp', reject_jvp))
         for name in ('analysis', 'synthesis'):
             stack.enter_context(patch.object(OrthogonalDWT2D, name,
                                 counted(getattr(OrthogonalDWT2D, name), 'dwt_'+name)))
@@ -461,17 +488,18 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
     steps = len(grid)
     protocol.write(record, journal)
 
-    def run_phase(name, operation, forwards, backwards):
+    def run_phase(name, operation, forwards, backwards, *, custom_response=False):
         journal['phase'] = name
         op = build(case, model.device, mask, size=truth.shape[-1], kernel=kernel)
         try:
-            with precision('LEGACY_IEEE') as prec, phase_counters(model, op) as count:
+            with precision('LEGACY_IEEE') as prec, phase_counters(model, op, response_ad=custom_response) as count:
                 counts[name] = count
                 journal['precision'] = prec
                 result, seconds = clock.clocks(sync, lambda: operation(op))
         finally:
             protocol.write(record, journal)
-        validate_counts(count, forwards, backwards, grid, sr)
+        if not custom_response:
+            validate_counts(count, forwards, backwards, grid, sr)
         return result, seconds
 
     # Both stages use A102's native prefix and original suffix entry points.
@@ -493,23 +521,38 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
     journal.update(prefix_seconds=prefix_seconds, prefix_losses=prefix['losses'])
     if experiment:
         journal['pairing']['parent_prefix_diagnostic'] = experiment.prefix_ready(prefix, counts['prefix'])
-    final_rng, first_gram = None, None
+    final_rng, first_grams = None, {}
     for arm in order:
         native_arm = experiment.native_arm(arm) if experiment else arm
         check_entry = experiment.check_suffix(prefix, y) if experiment else None
         diagonal = experiment.diagonal(arm) if experiment else None
         response_update = getattr(experiment, 'response_update', None)
         opts = {'response_update': response_update(arm)} if response_update else {}
-        (output, detail), seconds = run_phase(
-            arm, lambda op: runtime.run_suffix(model, op, y, case, native_arm, prefix,
-                                               config=proto, check=check_entry, diagonal=diagonal, **opts), steps, 1)
+        response_plan = getattr(experiment, 'response_plan', None)
+        bespoke = response_plan(arm) if response_plan else None
+        if bespoke is None:
+            suffix_f, suffix_b = steps, 1
+            (output, detail), seconds = run_phase(
+                arm, lambda op: runtime.run_suffix(model, op, y, case, native_arm, prefix,
+                                                   config=proto, check=check_entry, diagonal=diagonal, **opts),
+                suffix_f, suffix_b)
+        else:
+            run_response, suffix_f, suffix_b = bespoke
+            (output, detail), seconds = run_phase(
+                arm, lambda op: run_response(model, op, y, prefix, proto, check_entry, counts[arm]),
+                suffix_f, suffix_b, custom_response=True)
         updates = (experiment.verify_suffix(arm, detail['trace'], counts[arm], observation_meta)
                    if experiment else verify_trace(arm, detail['trace'], grid, observation_meta['effective_measurements']))
         if detail['trace']:
             scalar = detail['trace'][0]['scalar']
+            family = detail.get('gram_family', 'scalar')
+            first_gram = first_grams.get(family)
             if first_gram is None:
-                first_gram = scalar
-                journal['pairing']['first_gram_reference'] = arm
+                first_grams[family] = scalar
+                if family == 'scalar':
+                    journal['pairing']['first_gram_reference'] = arm
+                else:
+                    journal['pairing'].setdefault('first_gram_reference_by_family', {})[family] = arm
             elif sr:
                 pair = sr_first_gram_pair(first_gram, scalar, observation_meta['effective_measurements'])
                 journal['pairing']['sr_first_gram'] = pair
@@ -539,8 +582,8 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
         torch.save(output, output_path)
         art.update({p.name:protocol.digest(p) for p in (trace_path, output_path)})
         arms[arm] = dict(metrics=quality, metric_seconds=metric_seconds, suffix_seconds=seconds,
-            method_equivalent_seconds=prefix_seconds+seconds, method_equivalent_forwards=300,
-            method_equivalent_optimizer_backwards=10, observation_mse=detail['loss'],
+            method_equivalent_seconds=prefix_seconds+seconds, method_equivalent_forwards=9 * steps + suffix_f,
+            method_equivalent_optimizer_backwards=9 + suffix_b, observation_mse=detail['loss'],
             accepted_direction_steps=updates, original_module_counts=detail['module_counts'])
         if experiment:
             experiment.retain(arm, output, detail['trace'])
