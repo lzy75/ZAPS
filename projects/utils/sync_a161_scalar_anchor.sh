@@ -19,6 +19,8 @@
     fi
     ref=refs/heads/results/latest-sync
     experiment=A161
+    required=(SUMMARY.txt summary.json)
+    selected=(SUMMARY.txt summary.json paired_per_image.csv)
     case ${2:-anchor} in
         anchor)
             study=diag_a161_scalar_anchor
@@ -53,6 +55,15 @@
             representatives=(imagenet_super_resolution_00000 imagenet_motion_deblur_00000)
             arms=(scalar K1 alpha_k1)
             ;;
+        mechanism-ablation)
+            experiment=A170
+            study=diag_a170_mechanism_ablation
+            title='paired motion mechanism ablations'
+            required=(SUMMARY.txt paired_per_image.csv per_frame.csv)
+            selected=("${required[@]}")
+            grep -Fq 'A170 motion mechanism | complete | 13/13 cases | ' "$run/SUMMARY.txt"
+            representatives=(ffhq_motion_deblur_00020 imagenet_motion_deblur_00000)
+            ;;
         *) exit 64 ;;
     esac
     destination=synced_results/$study/$run_id
@@ -67,16 +78,26 @@
     cd -- "$scratch/repo"
     mkdir -p -- "$destination/representative"
     files=()
-    for name in SUMMARY.txt summary.json paired_per_image.csv; do
+    for name in "${selected[@]}"; do
         if [[ -f $run/$name && ! -L $run/$name ]]; then
             cp -- "$run/$name" "$destination/$name"
             files+=("$destination/$name")
         fi
     done
-    [[ ${#files[@]} -ge 2 && -f $destination/SUMMARY.txt && -f $destination/summary.json ]]
+    for name in "${required[@]}"; do
+        [[ -s $destination/$name ]]
+    done
     for cell in "${representatives[@]}"; do
+        if [[ $experiment == A170 ]]; then
+            if [[ $cell == ffhq_* ]]; then
+                arms=(original_K1 one_K1)
+            else
+                arms=(K0 K1 K2 K4 K8 pixel_K1)
+            fi
+        fi
         for arm in "${arms[@]}"; do
             name=representative/${cell}_${arm}.png
+            if [[ $experiment == A170 ]]; then [[ -s $run/$name && ! -L $run/$name ]]; fi
             if [[ -f $run/$name && ! -L $run/$name ]]; then
                 cp -- "$run/$name" "$destination/$name"
                 files+=("$destination/$name")

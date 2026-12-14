@@ -460,6 +460,8 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
     order = experiment.arms if experiment else ARMS
     steps = len(grid)
     protocol.write(record, journal)
+    if experiment and hasattr(experiment, 'prepare_trace'):
+        experiment.prepare_trace(folder, truth)
 
     def run_phase(name, operation, forwards, backwards):
         journal['phase'] = name
@@ -495,6 +497,7 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
         journal['pairing']['parent_prefix_diagnostic'] = experiment.prefix_ready(prefix, counts['prefix'])
     final_rng, first_gram = None, None
     for arm in order:
+        journal['phase'] = arm
         native_arm = experiment.native_arm(arm) if experiment else arm
         check_entry = experiment.check_suffix(prefix, y) if experiment else None
         diagonal = experiment.diagonal(arm) if experiment else None
@@ -507,6 +510,8 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
                    if experiment else verify_trace(arm, detail['trace'], grid, observation_meta['effective_measurements']))
         if detail['trace']:
             scalar = detail['trace'][0]['scalar']
+            if experiment and hasattr(experiment, 'first_gram'):
+                scalar = experiment.first_gram(detail['trace'][0])
             if first_gram is None:
                 first_gram = scalar
                 journal['pairing']['first_gram_reference'] = arm
@@ -532,6 +537,8 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
         quality = metrics(output, truth)
         if experiment:
             quality['physical_rmse'] = detail['physical_rmse']
+            if hasattr(experiment, 'check_quality'):
+                experiment.check_quality(quality, journal, record)
         metric_seconds = perf_counter()-start
         trace_path = folder / f'{arm}_trace.json'
         output_path = folder / f'{arm}.pt'
@@ -544,6 +551,8 @@ def sample_case(case, folder, truth, payload, model, observation_meta, *, kernel
             accepted_direction_steps=updates, original_module_counts=detail['module_counts'])
         if experiment:
             experiment.retain(arm, output, detail['trace'])
+            if hasattr(experiment, 'retain_rng'):
+                experiment.retain_rng(arm, detail['final_rng'])
         protocol.write(record, journal)
         print('A161 P0 ARM', case['key'], arm, quality, flush=True)
     journal['pairing'].update(final_cpu_rng=tensor_id(final_rng['cpu']),
