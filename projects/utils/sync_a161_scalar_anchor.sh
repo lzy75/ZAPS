@@ -64,6 +64,16 @@
             grep -Fq 'A170 motion mechanism | complete | 13/13 cases | ' "$run/SUMMARY.txt"
             representatives=(ffhq_motion_deblur_00020 imagenet_motion_deblur_00000)
             ;;
+        imagenet-depth-complete)
+            experiment=A171
+            study=diag_a171_imagenet_depth_complete
+            title='ImageNet Gaussian deblur and random inpainting depth curves'
+            required=(SUMMARY.txt summary.json paired_per_image.csv)
+            selected=("${required[@]}")
+            grep -Fq 'A171 ImageNet depth complete | complete | 20/20 cases | ' "$run/SUMMARY.txt"
+            representatives=(imagenet_gaussian_deblur_00000 imagenet_inpainting_00000)
+            arms=(K0 K1 K2 K4 K8)
+            ;;
         *) exit 64 ;;
     esac
     destination=synced_results/$study/$run_id
@@ -97,7 +107,7 @@
         fi
         for arm in "${arms[@]}"; do
             name=representative/${cell}_${arm}.png
-            if [[ $experiment == A170 ]]; then [[ -s $run/$name && ! -L $run/$name ]]; fi
+            if [[ $experiment == A170 || $experiment == A171 ]]; then [[ -s $run/$name && ! -L $run/$name ]]; fi
             if [[ -f $run/$name && ! -L $run/$name ]]; then
                 cp -- "$run/$name" "$destination/$name"
                 files+=("$destination/$name")

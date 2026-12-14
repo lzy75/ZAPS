@@ -385,7 +385,7 @@ def production_p0(args, root, cfg, gates, execution, experiment=None):
 def parser():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('stage', choices=('p0','anchor','sr-diag-k248','anchored-subband','sign-projection','alpha-diag',
-                                      'mechanism-ablation'))
+                                      'mechanism-ablation','imagenet-depth-complete'))
     ap.add_argument('phase', choices=('preflight','run'))
     ap.add_argument('--root', type=Path, required=True, help=f'Run directory under {DEFAULT_ROOT}')
     ap.add_argument('--gpu')
@@ -393,12 +393,14 @@ def parser():
     ap.add_argument('--checkpoint', type=Path, default=p0.a114.CHECKPOINT)
     from utils.diag_a161_scalar_anchor import PRESETS
     ap.add_argument('--pin')
-    ap.add_argument('--preset', choices=(*PRESETS, 'imagenet-sr-motion', 'motion-ablation'), default='sr')
+    ap.add_argument('--preset', choices=(*PRESETS, 'imagenet-sr-motion', 'motion-ablation', 'imagenet-gblur-inpaint'),
+                    default='sr')
     ap.add_argument('--ffhq-dir', default='/home/lzy/FFHQ/00000/00000')
     ap.add_argument('--imagenet-checkpoint')
     ap.add_argument('--ffhq-checkpoint')
     ap.add_argument('--motion-kernel')
     ap.add_argument('--motion-parent', type=Path)
+    ap.add_argument('--a171-a114-parent', type=Path)
     ap.add_argument('--imagenet-parent')
     ap.add_argument('--a157-parent', type=Path)
     ap.add_argument('--ffhq-motion-kernel')
@@ -422,6 +424,8 @@ def main():
         from utils import diag_a164_alpha_diag as experiment
     elif stage_dir == 'mechanism-ablation':
         from utils import diag_a170_mechanism_ablation as experiment
+    elif stage_dir == 'imagenet-depth-complete':
+        from utils import diag_a171_imagenet_depth_complete as experiment
     root = parent if paired else parent/stage_dir
     parent.mkdir(parents=True, exist_ok=True)
     with exclusive(parent/f'{stage_dir}.lock'):
@@ -440,7 +444,7 @@ def main():
             rules.require(gates.get('preflight')=='passed' and previous['status'] in allowed,
                           'Preflight or previous production failed. Preserve it and choose a new run ID.')
         journal = dict(experiment={'anchored-subband': 'A162', 'sign-projection': 'A163', 'alpha-diag': 'A164',
-                                   'mechanism-ablation': 'A170'}.get(stage_dir, 'A161'),
+                                   'mechanism-ablation': 'A170', 'imagenet-depth-complete': 'A171'}.get(stage_dir, 'A161'),
                        stage=args.stage, phase=args.phase,
                        started=time_utc(), status='running')
         execution = dict(rows=[], failed_row=None, operation='setup', active_case=None)
@@ -452,7 +456,8 @@ def main():
             print(f'{journal["experiment"]} {args.stage.upper()} {args.phase.upper()} {root}', flush=True)
             if paired:
                 rules.require(args.pin == identity['commit'], 'Paired execution requires the fixed reviewed SHA')
-            if stage_dir in ('sr-diag-k248', 'anchored-subband', 'sign-projection', 'alpha-diag', 'mechanism-ablation'):
+            if stage_dir in ('sr-diag-k248', 'anchored-subband', 'sign-projection', 'alpha-diag', 'mechanism-ablation',
+                             'imagenet-depth-complete'):
                 experiment.validate_identity(args, identity, git)
             if args.phase=='preflight' and paired:
                 experiment.prepare(args, root, gates, execution, identity)

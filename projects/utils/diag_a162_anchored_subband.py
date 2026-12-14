@@ -73,8 +73,6 @@ def configured_cells(args, manifest, presets):
 
 
 def imagenet_observation(case, truth, *, op):
-    import torch
-
     if case['task'] == 'super_resolution':
         require(case.get('historical_y_sha256'), f'Missing A161d SR input fingerprint for {case["key"]}')
         payload, observed, gate = p0.observation(case, truth, op=op)
@@ -86,6 +84,12 @@ def imagenet_observation(case, truth, *, op):
     archive = case.get('frozen_y_archive')
     require(case['task'] == 'motion_deblur' and archive,
             f'Missing A114 motion observation archive for {case["key"]}')
+    return a114_observation(truth, op, archive)
+
+
+def a114_observation(truth, op, archive):
+    import torch
+
     with torch.no_grad():
         mean = op.H(truth)
         saved = torch.load(paired.file_id(archive['path'], archive['sha256'])['path'],
