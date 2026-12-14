@@ -1,0 +1,30 @@
+A170 motion mechanism | complete | 13/13 cases | pin=a29d378efa5f6942e444b1ce060ea9d7c53a8796
+Wall 2525.26s (last stage) | A170a frames {'complete': 180} | root=/data0/lzy/ZAPS-results/diag_a170_mechanism_ablation/20261214T065047Z-VH1DJ5ti
+Clocks are CUDA-synchronized prefix + suffix, per-case GPU occupancy in paired_per_image.csv.
+A170a residual uses M=3*256*256 scalar measurements; HF uses model-domain db4 detail MSE.
+A170a trajectory screen 1/3 | separate terminal joint harm screen 0/3
+A170a 00020 original_K1  {'below_noise': 0, 'late_below_noise': 0, 'late_rebound': False, 'late_minimum': 0.01261143842683525, 'last_hf': 0.012467343792719477}
+A170a 00020 one_K1  {'below_noise': 5, 'late_below_noise': 5, 'late_rebound': True, 'late_minimum': 0.00941064103734732, 'last_hf': 0.011126772796677543}
+A170a 00022 original_K1  {'below_noise': 0, 'late_below_noise': 0, 'late_rebound': False, 'late_minimum': 0.026881022196632694, 'last_hf': 0.02656871162815762}
+A170a 00022 one_K1  {'below_noise': 5, 'late_below_noise': 5, 'late_rebound': False, 'late_minimum': 0.02179816967970107, 'last_hf': 0.022837668476624707}
+A170a 00028 original_K1  {'below_noise': 0, 'late_below_noise': 0, 'late_rebound': False, 'late_minimum': 0.006168047815798677, 'last_hf': 0.006254851043050945}
+A170a 00028 one_K1  {'below_noise': 6, 'late_below_noise': 6, 'late_rebound': True, 'late_minimum': 0.004993298891733559, 'last_hf': 0.00826358461962437}
+ffhq original_K1 PSNR / SSIM / LPIPS 22.456767 / 0.627262 / 0.272003 | vs original_K1 (3 pairs)  psnr +0.000000 (0 wins, 3 ties, worst 00020 +0.000000) | ssim +0.000000 (0 wins, 3 ties, worst 00020 +0.000000) | lpips +0.000000 (0 wins, 3 ties, worst 00020 +0.000000) | median paired time 1.0000x
+ffhq one_K1 PSNR / SSIM / LPIPS 23.353839 / 0.543615 / 0.382718 | vs original_K1 (3 pairs)  psnr +0.897072 (2 wins, 0 ties, worst 00028 -0.022881) | ssim -0.083647 (1 wins, 0 ties, worst 00028 -0.228231) | lpips +0.110715 (0 wins, 0 ties, worst 00028 +0.218101) | median paired time 1.0051x
+imagenet K0 PSNR / SSIM / LPIPS 20.352231 / 0.522514 / 0.529837 | vs K0 (10 pairs)  psnr +0.000000 (0 wins, 10 ties, worst 00000 +0.000000) | ssim +0.000000 (0 wins, 10 ties, worst 00000 +0.000000) | lpips +0.000000 (0 wins, 10 ties, worst 00000 +0.000000) | median paired time 1.0000x
+  updates 0/0, suffix H/Ht 910/300
+imagenet K1 PSNR / SSIM / LPIPS 20.992200 / 0.556030 / 0.483021 | vs K0 (10 pairs)  psnr +0.639970 (10 wins, 0 ties, worst 00005 +0.070687) | ssim +0.033516 (10 wins, 0 ties, worst 00006 +0.009367) | lpips -0.046817 (10 wins, 0 ties, worst 00005 -0.010323) | median paired time 1.0068x
+  updates 300/300, suffix H/Ht 1810/600
+  joint_screen_met
+imagenet K2 PSNR / SSIM / LPIPS 21.396041 / 0.578463 / 0.455918 | vs K0 (10 pairs)  psnr +1.043810 (10 wins, 0 ties, worst 00005 +0.157069) | ssim +0.055949 (10 wins, 0 ties, worst 00005 +0.028406) | lpips -0.073919 (10 wins, 0 ties, worst 00008 -0.025301) | median paired time 1.0095x
+  updates 600/600, suffix H/Ht 2410/900
+  joint_screen_met
+imagenet K4 PSNR / SSIM / LPIPS 21.974644 / 0.609712 / 0.416873 | vs K0 (10 pairs)  psnr +1.622413 (10 wins, 0 ties, worst 00005 +0.272022) | ssim +0.087198 (10 wins, 0 ties, worst 00005 +0.054849) | lpips -0.112964 (10 wins, 0 ties, worst 00008 -0.047439) | median paired time 1.0178x
+  updates 1200/1200, suffix H/Ht 3610/1500
+  joint_screen_met
+imagenet K8 PSNR / SSIM / LPIPS 22.549923 / 0.640214 / 0.360187 | vs K0 (10 pairs)  psnr +2.197692 (10 wins, 0 ties, worst 00005 +0.546053) | ssim +0.117700 (10 wins, 0 ties, worst 00002 +0.080997) | lpips -0.169650 (10 wins, 0 ties, worst 00002 -0.088692) | median paired time 1.0342x
+  updates 2400/2400, suffix H/Ht 6010/2700
+  joint_screen_met
+imagenet pixel_K1 PSNR / SSIM / LPIPS 20.992200 / 0.556030 / 0.483021 | vs K1 (10 pairs)  psnr -0.000000 (2 wins, 4 ties, worst 00002 -0.000006) | ssim -0.000000 (4 wins, 2 ties, worst 00006 -0.000001) | lpips +0.000000 (0 wins, 1 ties, worst 00003 +0.000000) | median paired time 0.9957x
+  updates 300/300, suffix H/Ht 1810/600
+  joint_screen_not_met
