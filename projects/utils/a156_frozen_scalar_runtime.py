@@ -165,8 +165,8 @@ def run_suffix(model, op, y, case, arm, prefix, counts):
         snapshot['forward_attempts'] -= 1
         boundaries.append(snapshot)
 
-    def custom_suffix(*args):
-        result = original_suffix(*args)
+    def custom_suffix(*args, **kwargs):
+        result = original_suffix(*args, **kwargs)
         boundaries.append(snapshot_counts())
         return result
 

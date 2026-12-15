@@ -101,12 +101,14 @@ def controller(operator, wave, arm, sigma, count, trace):
     return remember,refine
 
 
-def instrument(runtime, host, positions, warm, remember, refine):
+def instrument(runtime, host, positions, warm, remember, refine, *, relaxation=1.):
     if host=='pigdm':
         original = "   x=math.sqrt(b)*m.detach()+c1*noise+c2*eps.detach()+row['gamma']*q"
+        relax = "   delta=q+relaxation*(delta-q)\n" if relaxation != 1. else ""
         replacement = (
             "   if t in warm:remember(m)\n"
             "   delta=refine(q,r,a,row,t,m.detach()) if t in positions else row['gamma']*q\n"
+            f"{relax}"
             "   x=math.sqrt(b)*m.detach()+c1*noise+c2*eps.detach()+delta")
     else:
         original = "            result=x_t-grad*scale if gamma==1. else x_t-gamma*scale*grad"
@@ -117,7 +119,7 @@ def instrument(runtime, host, positions, warm, remember, refine):
             "                    result=x_t+refine(q,residual,a*a,row,t,clean)\n"
             "            else:\n"+original.replace("            ", "                ", 1))
     return audit.insert_probe(runtime.run, [(original,replacement)], positions=set(positions), warm=set(warm),
-                              remember=remember, refine=refine)
+                              remember=remember, refine=refine, relaxation=relaxation)
 
 
 def sample(entry, host, model, wave, arm, positions, counts, trace, progress):

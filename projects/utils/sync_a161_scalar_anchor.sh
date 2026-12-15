@@ -10,7 +10,8 @@
 
     run=$(cd -- "${1:?result directory required}" && pwd -P)
     run_id=${run##*/}
-    [[ $run_id =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]+$ && -s $run/SUMMARY.txt && -s $run/summary.json ]]
+    [[ $run_id =~ ^[0-9]{8}T[0-9]{6}Z-[A-Za-z0-9]+$ && -s $run/SUMMARY.txt ]]
+    if [[ ${2:-anchor} != a172 ]]; then [[ -s $run/summary.json ]]; fi
     source_repo=${A161_ANCHOR_SERVER_CHECKOUT:-/home/lzy/ZAPS}
     sync_timeout=${A161_ANCHOR_SYNC_TIMEOUT_SECONDS:-180}
     if [[ ! $sync_timeout =~ ^[1-9][0-9]*$ ]]; then
@@ -74,6 +75,19 @@
             representatives=(imagenet_gaussian_deblur_00000 imagenet_inpainting_00000)
             arms=(K0 K1 K2 K4 K8)
             ;;
+        a172)
+            experiment=A172
+            study=diag_a172_holdout_pigdm
+            title='independent holdouts and PiGDM relaxation'
+            required=(SUMMARY.txt paired_per_image.csv)
+            selected=("${required[@]}")
+            grep -Eq '^A172 \| complete \| 60/60 cases \| pin=[0-9a-f]{40}$' "$run/SUMMARY.txt"
+            representatives=(
+                ffhq_zaps_inpainting_00030 ffhq_zaps_super_resolution_00030
+                imagenet_zaps_inpainting_00010 imagenet_zaps_super_resolution_00010
+                ffhq_pigdm_inpainting_00020 ffhq_pigdm_super_resolution_00020
+            )
+            ;;
         *) exit 64 ;;
     esac
     destination=synced_results/$study/$run_id
@@ -105,9 +119,18 @@
                 arms=(K0 K1 K2 K4 K8 pixel_K1)
             fi
         fi
+        if [[ $experiment == A172 ]]; then
+            if [[ $cell == ffhq_pigdm_* ]]; then
+                arms=(GT OBS BASE K1 damped_05)
+            else
+                arms=(GT OBS BASE K0 K1)
+            fi
+        fi
         for arm in "${arms[@]}"; do
             name=representative/${cell}_${arm}.png
-            if [[ $experiment == A170 || $experiment == A171 ]]; then [[ -s $run/$name && ! -L $run/$name ]]; fi
+            if [[ $experiment == A170 || $experiment == A171 || $experiment == A172 ]]; then
+                [[ -s $run/$name && ! -L $run/$name ]]
+            fi
             if [[ -f $run/$name && ! -L $run/$name ]]; then
                 cp -- "$run/$name" "$destination/$name"
                 files+=("$destination/$name")
@@ -116,8 +139,13 @@
     done
 
     # Retry on the newest tip, including after concurrent non-fast-forward rejection.
+    ssh22='ssh://git@github.com:22/lzy75/ZAPS.git'
+    ssh443='ssh://git@ssh.github.com:443/lzy75/ZAPS.git'
+    https='https://github.com/lzy75/ZAPS.git'
+    transports=("$ssh22" "$ssh443" "$https")
+    if [[ $experiment == A172 ]]; then transports=("$ssh443" "$ssh22" "$https"); fi
     for round in 1 2 3; do
-        for transport in 'ssh://git@github.com:22/lzy75/ZAPS.git' 'ssh://git@ssh.github.com:443/lzy75/ZAPS.git' 'https://github.com/lzy75/ZAPS.git'; do
+        for transport in "${transports[@]}"; do
             printf 'A161 sync attempt %s via %s (%ss per Git operation)\n' "$round" "$transport" "$sync_timeout"
             if ! timeout -k 5 "$sync_timeout" git -c http.version=HTTP/1.1 -c http.https://github.com/lzy75/ZAPS.git.proxy= \
                 fetch --depth=1 --no-tags --progress "$transport" "$ref"; then continue; fi

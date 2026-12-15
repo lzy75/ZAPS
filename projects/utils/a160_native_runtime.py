@@ -201,14 +201,19 @@ def native_adapter(host, task):
     return history.native({'case': {'task': task}}, host)
 
 
-def run_native(cfg, case, arm, model, wave, op, y, counts, progress):
+def run_native(cfg, case, arm, model, wave, op, y, counts, progress, *, relaxation=1.):
     host = cfg['host']
     runtime = native_adapter(host, case['task'])
     trace = []
     run = runtime.run
     if arm == 'OURS':
         refine = k1_update(wave, op, counts, trace)
-        run = panel.native_instrument(runtime, host, cfg['positions'], (), None, refine)
+        if relaxation == 1.:
+            run = panel.native_instrument(runtime, host, cfg['positions'], (), None, refine)
+        else:
+            files.require(host == 'pigdm' and 0. < relaxation < 1., 'Invalid PiGDM relaxation')
+            run = panel.temporal.instrument(runtime, host, cfg['positions'], (), None, refine,
+                                            relaxation=relaxation)
     if host == 'pigdm':
         output, details = run('A160', model, op, y, case, 'BASE' if arm == 'BASE' else 'SHRINK',
                               counts, size=cfg['size'], progress=progress)
@@ -356,7 +361,8 @@ def operation_ledger(cfg, arm, counts):
     return dict(base=baseline, extra=extra, selector_H=extra_h, K1_H=k1_h)
 
 
-def reconstruct(cfg, case, arm, model, wave, y, mask, kernel, counts, progress=None, prefix_anchor=None):
+def reconstruct(cfg, case, arm, model, wave, y, mask, kernel, counts, progress=None,
+                prefix_anchor=None, *, relaxation=1.):
     import torch
 
     host = cfg['host']
@@ -372,7 +378,8 @@ def reconstruct(cfg, case, arm, model, wave, y, mask, kernel, counts, progress=N
         if host == 'zaps':
             output, state, trace = run_zaps(cfg, case, arm, model, op, y, counts, prefix_anchor=prefix_anchor)
         else:
-            output, state, trace = run_native(cfg, case, arm, model, wave, op, y, counts, progress)
+            output, state, trace = run_native(cfg, case, arm, model, wave, op, y, counts, progress,
+                                              relaxation=relaxation)
     check_budget(cfg, counts)
     operation_ledger(cfg, arm, counts)
     files.require(bool(torch.isfinite(output).all()) and output.dtype == torch.float32 and
