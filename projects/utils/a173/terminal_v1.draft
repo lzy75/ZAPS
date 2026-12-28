@@ -1,0 +1,4 @@
+(set -euo pipefail; cd ~/ZAPS
+p=RELEASE_SHA_40_HEX_REQUIRED
+git fetch ssh://git@ssh.github.com:443/lzy75/ZAPS "$p"
+git cat-file blob "$p:projects/run_a173.sh" | bash -s -- "$p")
