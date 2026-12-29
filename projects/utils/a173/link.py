@@ -44,6 +44,8 @@ def compatible(config, cases, link):
     for k in ('card_sha256','manifest_sha256','model_library','kernel','metrics',
               'versions','device','precision','code'):
         require(config[k] == baseline[k], 'P0 protocol differs: '+k)
+    for field in ('blur_policy_sha256', 'history_sha256'):
+        require(config.get(field) == baseline.get(field), 'P0 protocol differs: '+field)
     for c in cases:
         dataset, image, _, group = keys(c)
         require(config['checkpoints'][dataset] == baseline['checkpoints'][dataset],
@@ -59,19 +61,30 @@ def keys(c):
     return dataset, dataset+'_'+c['image_id'], group+'_'+c['image_id'], group
 
 
+def measurement(c, obs, prior):
+    key = c['key']
+    require(prior['standard_noise'] == obs['standard_noise'], 'Noise comparison drift: '+key)
+    if c['batch'] == 'P2':
+        require(prior['y']['sha256'] != obs['y']['sha256'], 'Reused y across true sigmas')
+    else:
+        require(all(prior.get(k) == obs.get(k) for k in ('y','mask','measurement_protocol',
+                'generation_device','truth_sha256','kernel_sha256')),
+                f"P0/P3 observation drift: {key} expected={prior['y']} actual={obs['y']}")
+
+
 def paired(row, ref):
     c, base = row['case'], ref['case']
     key = base['key']
     obs, reference = row['observation'], ref['observation']
     require(all(base[k] == c[k] for k in ('image_id','image_sha256','seed','measurement_seed',
-                                          'mask_seed','kernel_seed','dataset','task','host'))
+                                          'mask_seed','kernel_seed','dataset','task','host',
+                                          'measurement_protocol'))
             and reference['standard_noise'] == obs['standard_noise'], 'Noise comparison drift: '+key)
     require(all(row['pairing'][k] == ref['pairing'][k] for k in RNG),
             'Initial state or RNG drift: '+key)
+    measurement(c, obs, reference)
     if c['batch'] == 'P2':
-        require(reference['y']['sha256'] != obs['y']['sha256'], 'Reused y across true sigmas')
         return
-    require(all(reference[k] == obs[k] for k in ('y','mask')), 'P0/P3 observation drift: '+key)
     error = max(abs(row['arms'][a][m]-ref['arms'][a][m]) for a in ('K0','K1') for m in METRICS)
     require(error <= 2e-5, 'P0/P3 shared control metric differs: '+key)
     return error

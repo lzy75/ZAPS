@@ -50,6 +50,15 @@ def frozen():
     return db
 
 
+BLUR_PROTOCOL = 'A173-ImageNet-blur-CPU-v1'
+
+
+def measurement_protocol(dataset, task):
+    if dataset == 'imagenet':
+        return BLUR_PROTOCOL if task in TASKS[:2] else 'A161-ImageNet-CPU'
+    return 'A160-FFHQ-device'
+
+
 def matrix(batch):
     require(batch in BATCHES, 'Unregistered batch')
     host = {'P1P': 'pigdm', 'P1D': 'dps'}.get(batch, 'zaps')
@@ -76,6 +85,7 @@ def matrix(batch):
                     shift = (j + index) % len(arms)
                     yield dict(batch=batch, dataset=dataset, host=host, task=task,
                                image_id=image_id, image_sha256=sha, seed=1731000+n,
+                               measurement_protocol=measurement_protocol(dataset,task),
                                measurement_seed=offset+n, mask_seed=2001000+n, kernel_seed=3000+n,
                                sigma=sigma, key=cell+'_'+image_id, cell=cell,
                                arms=arms[shift:] + arms[:shift], representative=j == 0)

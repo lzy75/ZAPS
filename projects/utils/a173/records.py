@@ -50,6 +50,10 @@ def validate(row, case, fingerprint):
     else:
         require(obs['mask'] is None, 'Unexpected mask')
     if 'historical_y' in obs:
+        require(all(obs[k] == case[k] for k in ('measurement_protocol','key','image_sha256',
+                   'seed','measurement_seed','sigma')) and valid_hash(obs['truth_sha256']) and
+                (case['dataset'] != 'imagenet' or obs['generation_device'] == 'cpu'),
+                'Observation metadata does not match the frozen case')
         s = obs['streams']
         require(s['compared'] > 0 and valid_hash(s['initial_sha256']) and valid_hash(s['noise_sha256'])
                 and s['initial_sha256'] != s['noise_sha256'], 'Random stream record missing or coupled')
@@ -129,6 +133,10 @@ def flatten(row):
     data.update(protocol_sha256=row['protocol'], source='local:records.json#'+c['key'],
                 observation_sha256=obs['y']['sha256'], mask_sha256=(obs['mask'] or {}).get('sha256'),
                 standard_noise_sha256=obs['standard_noise']['sha256'], effective_M=obs['effective_measurements'],
+                generation_device=obs.get('generation_device'),
+                input_tensor_sha256=obs.get('truth_sha256'), blur_kernel_sha256=obs.get('kernel_sha256'),
+                historical_encoding=(obs.get('historical_y') or {}).get('encoding'),
+                historical_lines=json.dumps((obs.get('historical_y') or {}).get('lines',{}),sort_keys=True),
                 historical_y=(obs.get('historical_y') or {}).get('status'),
                 historical_sha256=(obs.get('historical_y') or {}).get('sha256'),
                 measurement_stream=(obs.get('streams') or {}).get('noise_sha256'),
@@ -144,11 +152,14 @@ def flatten(row):
     return data
 
 
-def complete(rows, cases, fingerprint):
+def complete(rows, cases, fingerprint, seals=None):
     require([r['case'] for r in rows] == cases, 'Missing, extra or reordered cases')
     noise, seen, levels = {}, set(), {}
     for r, c in zip(rows, cases):
         validate(r, c, fingerprint)
+        if seals is not None:
+            require(identity({k:v for k,v in r['observation'].items() if k != 'streams'})
+                    == seals[c['key']], 'Preflight observation changed: '+c['key'])
         link.compare(r, None, levels)
         key = c['dataset'], c['task'], c['image_id']
         sha = r['observation']['standard_noise']['sha256']
@@ -161,13 +172,14 @@ def complete(rows, cases, fingerprint):
 
 def export(root, cases, rows, config, elapsed):
     fingerprint = identity(config)
-    report = complete(rows, cases, fingerprint)
+    report = complete(rows, cases, fingerprint, config.get('measurements'))
     actual = accounting.billed(rows)
     require(actual == totals(cases), 'Observed work differs from planned budget')
     report.update(status='complete', pin=config['code']['commit'], protocol=fingerprint,
                   actual=actual, costs=accounting.aggregate(root, rows),
                   common={k:config[k] for k in ('code','card_sha256','manifest_sha256','versions',
-                          'device','precision','dependency','evidence','history_sha256') if k in config},
+                          'device','precision','dependency','evidence','history_sha256',
+                          'history_sources','blur_policy_sha256') if k in config},
                   wall_seconds_through_sampling_last_attempt=elapsed,
                   prior_failures=len(list((root/'failures').glob('*.json'))),
                   center=center_evidence(root, config, rows))
@@ -230,16 +242,17 @@ def run(root, batch, production):
         if pin is None and (root/'identity.json').exists():
             pin = read(root/'identity.json')['pin']
         parent = link.parent(root, batch, pin)
-        if cfg.exists():
-            require(read(cfg)['dependency'] == link.mode(parent), 'P0 identity or mode changed')
+        prior = read(cfg) if cfg.exists() else None
+        if prior is not None:
+            require(prior['dependency'] == link.mode(parent), 'P0 identity or mode changed')
         config = production.qualify(cases)
         config['dependency'] = link.mode(parent)
         link.compatible(config, cases, parent)
+        if prior is not None:
+            if hasattr(production, 'prepare'):
+                config['measurements'] = prior['measurements']
+            require(config == prior, 'Protocol changed on resume')
         fingerprint = identity(config)
-        if cfg.exists():
-            require(identity(read(cfg)) == fingerprint, 'Protocol changed on resume')
-        else:
-            save(cfg, config)
         # Check all existing files and cross-batch links before the first new case.
         ready, levels = {}, {}
         for c in cases:
@@ -247,6 +260,13 @@ def run(root, batch, production):
                 row = get_case(root, c, fingerprint, None)
                 link.compare(row, parent, levels)
                 ready[c['key']] = row
+        if hasattr(production, 'prepare'):
+            active = 'measurement qualification'
+            config['measurements'] = production.prepare(cases, config, parent, ready)
+            require(prior is None or config == prior, 'Measurement manifest changed')
+            fingerprint = identity(config)
+        if prior is None:
+            save(cfg, config)
         for case in cases:
             active = case['key']
             save(state, dict(status='running', active=active, completed=len(rows)))

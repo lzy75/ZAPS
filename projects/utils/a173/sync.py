@@ -39,7 +39,7 @@ def verified(root, batch, pin, *, recovering=False):
     records = read(pub/'records.json')
     require(set(records) == {c['key'] for c in cases}, 'Unexpected case set')
     rows = [records[c['key']] for c in cases]
-    require(complete(rows, cases, status['protocol'])['cells'] == stats['cells']
+    require(complete(rows, cases, status['protocol'], config.get('measurements'))['cells'] == stats['cells']
             and billed(rows) == stats['actual'], 'Statistics or observed work changed')
     require(center_evidence(root, config, rows) == stats['center'], 'P0 evidence changed')
     with (pub/'paired_per_image.csv').open(newline='') as f:

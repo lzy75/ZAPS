@@ -77,6 +77,8 @@ class CpuLoops(TestCase):
             mask = r.rt.mask_of(op)
             n = y.numel() if mask is None else int(mask.sum())*3
             return op, dict(y=y, mask=mask, standard_noise=noise), dict(effective_measurements=n, y=r.TENSOR(y),
+                generation_device='cpu', **{k:case[k] for k in ('key','measurement_protocol',
+                    'image_sha256','seed','measurement_seed','sigma')},
                 standard_noise=r.TENSOR(noise), mask=r.rt.masked_identity(mask),
                 observed_noise_rms=case['sigma'])
         with patch.object(r, 'observe', observe), patch.object(r, 'sampler', small), \

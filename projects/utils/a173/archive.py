@@ -1,13 +1,22 @@
 """R-pinned observation fingerprints. Rebuild offline from frozen local Git objects."""
 import csv
+from copy import deepcopy
 import io
 import json
 import subprocess
 
-from .plan import HERE, RESULTS, digest, frozen, require
+from .plan import BLUR_PROTOCOL, HERE, RESULTS, digest, frozen, measurement_protocol, require
 
 PATH = HERE/'observations_v1.json'
 SHA = 'e23b661631b63ba388bbc1b89d958d6095380b97e1054860e59f2370133505c8'
+POLICY_PATH = HERE/'blur_policy_v1.json'
+POLICY_SHA = 'ec0237b4f62e7746b0605cc5767f18f1a87797aaeddc0b558acdb8b807e23844'
+require(digest(POLICY_PATH) == POLICY_SHA, 'ImageNet blur measurement policy changed')
+POLICY = json.loads(POLICY_PATH.read_text())
+require(POLICY['protocol'] == BLUR_PROTOCOL and POLICY['archive_sha256'] == SHA,
+        'Measurement policy and sources disagree')
+require(digest(PATH) == SHA, 'Historical observation table changed')
+ARCHIVED = json.loads(PATH.read_text())
 SOURCES = {
     'D': 'diag_a160_zaps_dps/paired_per_image.csv',
     'P': 'synced_results/diag_a160_v2/paired_per_image.csv',
@@ -41,14 +50,42 @@ def rebuild():
     return '{\n'+',\n'.join(lines)+'\n}\n'
 
 
+def check_protocol(c):
+    key, i = c['key'], int(c['image_id'])
+    name = measurement_protocol(c['dataset'],c['task'])
+    require(c['measurement_protocol'] == name and 'frozen_y_archive' not in c,
+            'Unregistered measurement protocol or archived input: '+key)
+    if name == BLUR_PROTOCOL:
+        require(c['batch'] in ('P0','P3') and c['host'] == 'zaps' and 0 <= i < 20
+                and key == f"imagenet_zaps_{c['task']}_n050_{i:05}"
+                and c['measurement_seed'] == POLICY['seed_offsets'][c['task']]+i
+                and c['seed'] == 1731000+i and c['sigma'] == POLICY['sigma'],
+                'ImageNet blur measurement parameters changed: '+key)
+
+
 def historical(cases):
     require(digest(PATH) == SHA, 'Historical observation table changed')
-    table = json.loads(PATH.read_text())
-    return {c['key']:table.get(c['key']) for c in cases}
+    require(digest(POLICY_PATH) == POLICY_SHA, 'Measurement policy changed')
+    table = ARCHIVED
+    # A171 also supplied ImageNet inpainting. Exclude only the 20 enumerated blur keys.
+    audit = POLICY['audit_only']
+    require({k:v[2] for k,v in table.items() if k.startswith(('imagenet_zaps_gaussian_',
+            'imagenet_zaps_motion_'))} == audit, 'Unexpected A114 scope')
+    return {c['key']:deepcopy(table.get(c['key'])) for c in cases}
 
 
-def compare(c, payload, expected):
+def compare(c, payload, expected, *, device=None):
+    check_protocol(c)
+    if c['measurement_protocol'] == BLUR_PROTOCOL:
+        lines = POLICY['audit_only'].get(c['key'])
+        require((not lines and expected is None) or
+                (lines and expected == ARCHIVED[c['key']] and expected[2] == lines),
+                'Unexpected blur history source: '+c['key'])
+        if lines:
+            return dict(status='audit_only', encoding='raw', sha256=expected[1], lines=lines,
+                        historical_device=POLICY['historical_device'], reason=POLICY['reason'])
     if not expected:
+        require(c['key'] not in ARCHIVED, 'Missing mandatory historical y: '+c['key'])
         why = 'A157 used different measurement seed' if c['batch']=='P2' else 'no frozen y for this image/task'
         return dict(status='new', reason=why)
     encoding, expected_sha, lines = expected
@@ -57,7 +94,8 @@ def compare(c, payload, expected):
     else:
         from utils.a156_frozen_scalar_runtime import tensor_id
     actual = tensor_id(payload['y'])['sha256']
-    require(actual == expected_sha, 'Historical y mismatch: '+c['key'])
+    require(actual == expected_sha, f"Historical y mismatch: {c['key']} {lines} {encoding} "
+            f"device={device} expected={expected_sha} actual={actual}")
     return dict(status='matched', encoding=encoding, sha256=actual, lines=lines)
 
 

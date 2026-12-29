@@ -223,7 +223,10 @@ def native_pair(case, model, wave, cfg, op, truth, payload, meta, kernel, folder
 def observe(case, truth, device, kernel):
     """One immutable measurement per image-task. The model never sees ground truth."""
     import torch
+    archive.check_protocol(case)
     if case['dataset'] == 'imagenet':
+        require(truth.device.type == 'cpu' and case['sigma'] == p0.SIGMA,
+                'ImageNet requires CPU input and fixed true sigma')
         op = p0.operator(case, 'cpu', kernel=kernel)
         payload, _, gate = p0.observation(case, truth, op=op)
         noise = payload['standard_noise']
@@ -252,12 +255,36 @@ def observe(case, truth, device, kernel):
             error = error[mask.bool().expand_as(y)]
     rms = float(error.square().mean().sqrt())
     require(abs(rms/case['sigma'] - 1) <= .04, 'Noise RMS gate')
+    origin = 'cpu' if case['dataset'] == 'imagenet' else str(x.device)
+    blur = case['measurement_protocol'] == archive.BLUR_PROTOCOL
+    if blur:
+        require(y.device.type == noise.device.type == op.kernel.device.type == 'cpu',
+                'Wrong ImageNet blur measurement device')
     return op, payload, dict(y=TENSOR(y), mask=rt.masked_identity(mask),
+                             measurement_protocol=case['measurement_protocol'], generation_device=origin,
+                             key=case['key'], image_sha256=case['image_sha256'], sigma=case['sigma'],
+                             measurement_seed=case['measurement_seed'], seed=case['seed'],
+                             truth_sha256=TENSOR(truth)['sha256'],
+                             kernel_sha256=TENSOR(op.kernel)['sha256'] if blur else None,
                              standard_noise=TENSOR(noise), observed_noise_rms=rms,
                              effective_measurements=error.numel(), gate=gate)
 
 
-def sample(case, model, wave, truth, kernel, cfg, folder, references=None, controls=()):
+def check_measurement(case, payload, meta, controls=()):
+    archive.check_protocol(case)
+    actual = TENSOR(payload['y'])
+    require(all(meta[k] == case[k] for k in ('measurement_protocol','measurement_seed','seed',
+                                               'sigma','key','image_sha256')) and
+            (case['dataset'] != 'imagenet' or meta['generation_device'] == 'cpu') and
+            actual == meta['y'] and TENSOR(payload['standard_noise']) == meta['standard_noise'] and
+            rt.masked_identity(payload['mask']) == meta['mask'],
+            f"Prepared measurement changed: {case['key']} {meta['generation_device']} typed "
+            f"expected={meta['y']['sha256']} actual={actual['sha256']}")
+    for ref in controls:
+        link.measurement(case, meta, ref['observation'])
+
+
+def sample(case, model, wave, truth, kernel, cfg, folder, references=None, controls=(), prepared=None):
     counts = dict(forward_attempts=0, forwards=0)
     def before(*args):
         counts['forward_attempts'] += 1
@@ -265,26 +292,26 @@ def sample(case, model, wave, truth, kernel, cfg, folder, references=None, contr
         counts['forwards'] += 1
     with model.model.register_forward_pre_hook(before,prepend=True), model.model.register_forward_hook(after):
         try:
-            return _sample(case, model, wave, truth, kernel, cfg, folder, references, controls)
+            return _sample(case, model, wave, truth, kernel, cfg, folder, references, controls, prepared)
         finally:
             write(folder/'observed.json', counts)
 
 
-def _sample(case, model, wave, truth, kernel, cfg, folder, references, controls):
+def _sample(case, model, wave, truth, kernel, cfg, folder, references, controls, prepared):
     import torch
     require(case['seed'] != case['measurement_seed'], 'Measurement seed alias')
-    op, payload, meta = observe(case, truth, model.device, kernel)
-    if references is not None:
-        meta['historical_y'] = archive.compare(case, payload, references[case['key']])
+    if prepared is None:
+        op, payload, meta = observe(case, truth, model.device, kernel)
+        if references is not None:
+            meta['historical_y'] = archive.compare(case, payload, references[case['key']])
+    else:
+        payload, meta, frozen = prepared
+        require(identity(meta) == frozen and TENSOR(truth)['sha256'] == meta['truth_sha256'],
+                'Measurement or image differs from preflight: '+case['key'])
+        # ZAPS constructs its own operator per phase. Only native evaluation needs this instance.
+        op = None if case['host'] == 'zaps' else rt.parent.operator(case['host'],case,model.device,kernel)
+    check_measurement(case, payload, meta, controls)
     torch.save(payload, folder / 'observation.pt')
-    # Before any model evaluation, compare every available measurement.
-    for ref in controls:
-        prior = ref['observation']
-        require(prior['standard_noise'] == meta['standard_noise'], 'Standard noise changed')
-        if case['batch'] == 'P2':
-            require(prior['y']['sha256'] != meta['y']['sha256'], 'Reused y across noise levels')
-        else:
-            require(prior['y'] == meta['y'] and prior['mask'] == meta['mask'], 'P3 observation drift')
     estimate = mad(payload['y'].numpy()) if 'MAD' in case['arms'] else None
     prefix = None
     if case['host'] == 'zaps':
@@ -376,6 +403,7 @@ class Production:
             rt.shared.rules.verify('A84')
         assets, tensors, devices = {}, set(), {}
         for c in cases:
+            archive.check_protocol(c)
             ds, host, image_id = c['dataset'], c['host'], c['image_id']
             if ds not in self.checkpoints:
                 ck = protocol.CHECKPOINTS[ds]
@@ -409,12 +437,8 @@ class Production:
             assets[key] = dict(**asset, tensor=fingerprint)
             self.paths[key] = asset['path']
         metric_assets()
-        metric = p0.metric_gate(truth)
-        require(metric['backbone']['sha256'] == BACKBONE and
-                metric['calibration']['sha256'] == CALIBRATION, 'Metric assets changed')
-        metric.pop('seconds')
-        metric.pop('values')  # Smoke input differs between batches. Freeze the implementation.
-        metric['code_sha256'] = digest(PROJECTS/'utils/metrics.py')
+        metric = dict(backbone=BACKBONE, calibration=CALIBRATION,
+                      code_sha256=digest(PROJECTS/'utils/metrics.py'))
         for ds in self.checkpoints:
             devices[ds] = parent.delivery.admitted(self.gpu, ds)
         write(self.root/'admission.json', devices)
@@ -424,6 +448,7 @@ class Production:
         device = devices[cases[0]['dataset']]
         return dict(code=code, card_sha256=digest(CARD), manifest_sha256=IMAGE_SHA,
                     evidence=RESULTS, history_sha256=archive.SHA, history_sources=archive.SOURCES,
+                    blur_policy_sha256=archive.POLICY_SHA,
                     assets=assets, checkpoints=self.checkpoints,
                     model_library=libs, kernel=kernel, metrics=metric, versions=versions,
                     measurement_domain='unclipped y in model [-1,1] units',
@@ -433,6 +458,42 @@ class Production:
                     feedback='full native scalar, t<=99 native K1, ZAPS final 30',
                     device=device_id(device),
                     precision='LEGACY_IEEE', controllers=self.configs, cases=cases)
+
+    def prepare(self, cases, config, parent, ready, device='cuda:0'):
+        """Admit the whole pending batch before loading the score network. Generate y once."""
+        from utils.historical_ffhq_runtime import precision
+        self.prepared = {}
+        seals, levels = {}, {}
+        previous = config.get('measurements')
+        with precision('LEGACY_IEEE'):
+            for c in cases:
+                key = c['key']
+                if key in ready:
+                    meta = ready[key]['observation']
+                    seal = identity({k:v for k,v in meta.items() if k != 'streams'})
+                else:
+                    image = c['dataset']+'_'+c['image_id']
+                    truth = rt.load_truth(c['host'], self.paths[image])
+                    require(TENSOR(truth) == config['assets'][image]['tensor'], 'Input changed: '+key)
+                    kernel = self.kernel if c['task'] == 'motion_deblur' else None
+                    _, payload, meta = observe(c, truth, device, kernel)
+                    check_measurement(c, payload, meta)
+                    meta['historical_y'] = archive.compare(c, payload, self.references[key],
+                                                           device=meta['generation_device'])
+                    seal = identity(meta)
+                    self.prepared[key] = payload, meta, seal
+                if previous is not None:
+                    require(previous.get(key) == seal, f"Measurement drift: {key} "
+                            f"expected={previous.get(key)} actual={seal}")
+                if parent:
+                    link.measurement(c, meta, parent[2][link.keys(c)[2]]['observation'])
+                if c['batch'] == 'P2':
+                    group = (c['task'],c['image_id'])
+                    if group in levels:
+                        link.measurement(c, meta, levels[group])
+                    levels[group] = meta
+                seals[key] = seal
+        return seals
 
     def __call__(self, case, folder):
         import torch
@@ -446,6 +507,13 @@ class Production:
         ds, host = case['dataset'], case['host']
         path = self.paths[ds+'_'+case['image_id']]
         require(digest(path) == case['image_sha256'], 'Changed input')
+        truth = rt.load_truth(host, path)
+        # Defer even the CPU LPIPS smoke forward until the whole measurement pass succeeds.
+        if self.loaded is None:
+            metric = p0.metric_gate(truth)
+            require(metric['backbone']['sha256'] == BACKBONE and
+                    metric['calibration']['sha256'] == CALIBRATION, 'Metric assets changed')
+            write(folder/'metric_smoke.json', metric)
         with precision('LEGACY_IEEE'), ExitStack() as stack:
             load_seconds = 0.
             if ds != self.loaded:
@@ -467,13 +535,13 @@ class Production:
             if host != 'zaps':
                 stack.enter_context(rt.native.dps_reference_scope())
                 stack.enter_context(input_vjp_parameters(self.model.model))
-            truth = rt.load_truth(host, path)
             kernel = self.kernel if case['task'] == 'motion_deblur' else None
             torch.cuda.reset_peak_memory_stats()
             with rt.a154.confirmed.gpu_samples(self.uuid) as samples:
                 try:
                     result = sample(case, self.model, self.wave, truth, kernel,
-                                    self.configs[case['cell']], folder, self.references, self.controls)
+                                    self.configs[case['cell']], folder, self.references, self.controls,
+                                    self.prepared.pop(case['key']))
                 finally:
                     write(folder/'load.json', samples)
             result['timing_status'] = rt.a154.confirmed.timing_status(samples)
