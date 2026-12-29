@@ -6,17 +6,15 @@ import re
 import sys
 import traceback
 
-from .plan import BATCHES, CARD, digest, require
+from .plan import BATCHES, CARD, REPO, digest, require
+from .approval import verify
+from . import accounting, link
 from .records import read, run, save
-from .sync import publish
+from .sync import publish, verified
 
 
-def approved():
-    lines = CARD.read_text().splitlines()
-    for heading in ('测测独立初评', '鞭鞭方向把控'):
-        require(any(line.startswith(heading+'｜通过｜') and len(line.split('｜')) >= 5
-                    and all(part.strip() for part in line.split('｜')) for line in lines),
-                'Missing signed review: '+heading)
+def approved(pin=None):
+    return verify(REPO, CARD, CARD.read_text(), pin)
 
 
 def dispatch(args):
@@ -32,14 +30,32 @@ def dispatch(args):
                     'Existing output requires identity')
             save(source, name)
         require(read(source) == name, 'Run path belongs to different code or batch')
-        approved()
+        approved(args.pin)
+        if (root.parent/'.linked').exists():
+            # Audit previously sealed siblings before a resumed queue can do more work.
+            for batch in BATCHES:
+                other = link.sibling(root,batch)
+                if other == root or not other.exists():
+                    continue
+                require(not other.is_symlink(), 'Unsafe sibling path')
+                if (other/'publish').exists():
+                    recovering = read(other/'status.json')['status'] == 'sealed'
+                    verified(other,batch,args.pin,recovering=recovering)
+                elif batch in ('P2','P3') and (other/'resolved_config.json').exists():
+                    cfg = read(other/'resolved_config.json')
+                    parent = link.parent(other,batch,args.pin)
+                    require(cfg['dependency'] == link.mode(parent), 'Sibling P0 changed')
+                    link.compatible(cfg,cfg['cases'],parent)
         if not (root/'publish').exists():
+            if (root.parent/'.linked').exists():
+                accounting.queue_space(root)
             from .runtime import Production
             run(root, args.batch, Production(root, args.pin, args.gpu))
         elif read(root/'status.json').get('status') == 'sealed':
             state = read(root/'status.json')
-            require(state['manifest'] == digest(root/'publish/manifest.json'), 'Damaged seal')
+            verified(root, args.batch, args.pin, recovering=True)
             save(root/'status.json', dict(state, status='complete', recovered=True))
+        verified(root, args.batch, args.pin)  # Local damage is not a network retry.
         print((root/'publish/SUMMARY.txt').read_text(), flush=True)
         try:
             publish(root, args.batch, args.pin)

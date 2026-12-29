@@ -7,7 +7,8 @@ import tempfile
 import time
 
 from .plan import CARD, digest, identity, matrix, require, totals
-from .records import complete, flatten, pngs, read, save
+from .records import center_evidence, complete, flatten, pngs, read, save
+from .accounting import billed
 
 REF = 'refs/heads/results/latest-sync'
 REMOTE = 'git@github.com:lzy75/ZAPS.git'
@@ -15,10 +16,10 @@ TLS = 'https://github.com/lzy75/ZAPS.git'
 ROUTES = (('ssh22', REMOTE, 22), ('ssh443', REMOTE, 443), ('https', TLS, None))
 
 
-def verified(root, batch, pin):
+def verified(root, batch, pin, *, recovering=False):
     pub = root/'publish'
     status = read(root/'status.json')
-    require(not pub.is_symlink() and status['status'] == 'complete'
+    require(not pub.is_symlink() and status['status'] == ('sealed' if recovering else 'complete')
             and status['manifest'] == digest(pub/'manifest.json'), 'Batch is not sealed')
     cases = list(matrix(batch))
     allowed = {'statistics.json', 'resolved_config.json', 'paired_per_image.csv',
@@ -38,7 +39,9 @@ def verified(root, batch, pin):
     records = read(pub/'records.json')
     require(set(records) == {c['key'] for c in cases}, 'Unexpected case set')
     rows = [records[c['key']] for c in cases]
-    require(complete(rows, cases, status['protocol'])['cells'] == stats['cells'], 'Statistics changed')
+    require(complete(rows, cases, status['protocol'])['cells'] == stats['cells']
+            and billed(rows) == stats['actual'], 'Statistics or observed work changed')
+    require(center_evidence(root, config, rows) == stats['center'], 'P0 evidence changed')
     with (pub/'paired_per_image.csv').open(newline='') as f:
         table = list(csv.DictReader(f))
     require(len(table) == len(rows), 'CSV count differs')
@@ -53,10 +56,12 @@ def verified(root, batch, pin):
 def environment(port):
     env = {k:v for k,v in os.environ.items() if not k.lower().endswith('_proxy')
            and not k.startswith('GIT_')}
-    env.update(GIT_TERMINAL_PROMPT='0', GIT_CONFIG_COUNT='2', GIT_CONFIG_KEY_0='http.proxy',
-               GIT_CONFIG_VALUE_0='', GIT_CONFIG_KEY_1='http.version', GIT_CONFIG_VALUE_1='HTTP/1.1')
+    env.update(GIT_TERMINAL_PROMPT='0', GIT_CONFIG_COUNT='4', GIT_CONFIG_KEY_0='http.proxy',
+               GIT_CONFIG_VALUE_0='', GIT_CONFIG_KEY_1='http.version', GIT_CONFIG_VALUE_1='HTTP/1.1',
+               GIT_CONFIG_KEY_2='http.'+TLS+'.proxy', GIT_CONFIG_VALUE_2='',
+               GIT_CONFIG_KEY_3='http.'+TLS+'.version', GIT_CONFIG_VALUE_3='HTTP/1.1')
     if port:
-        env['GIT_SSH_COMMAND'] = ('ssh -o BatchMode=yes -o ConnectTimeout=10 -p '+str(port)
+        env['GIT_SSH_COMMAND'] = ('ssh -o BatchMode=yes -o ProxyCommand=none -o ProxyJump=none -o ConnectTimeout=10 -p '+str(port)
                                   + (' -o HostName=ssh.github.com' if port == 443 else ''))
     return env
 
@@ -132,7 +137,11 @@ def attempt(git, url, prefix, files):
 def publish(root, batch, pin, git_factory=Git, wait=time.sleep):
     require(re.fullmatch(r'[A-Za-z0-9_-]{8,80}', root.name), 'Unsafe run ID')
     products = verified(root, batch, pin)
-    files = {path:(root/'publish'/path).read_bytes() for path in products}
+    # The complete case set and the seal are local. Transfer only report products.
+    selected = {'paired_per_image.csv','statistics.json','SUMMARY.txt'}
+    selected.update('representative/'+c['key']+'_'+arm+'.png' for c in matrix(batch)
+                    if c['representative'] for arm in c['arms'])
+    files = {path:(root/'publish'/path).read_bytes() for path in products if path in selected}
     from hashlib import sha256
     require(all(sha256(body).hexdigest() == products[k] for k, body in files.items()),
             'Product changed during transfer')

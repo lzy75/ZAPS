@@ -15,7 +15,7 @@ PIN = 'c'*40
 
 def counts(f,v,b):
     return dict(forwards=f, forward_attempts=f, optimizer_backward_completed=b,
-                optimizer_backward_attempts=b,input_vjp_attempts=v,input_jvp_attempts=0)
+                optimizer_backward_attempts=b,input_vjp_attempts=v,input_vjp_completed=v,input_jvp_attempts=0)
 
 
 class Synthetic:
@@ -38,6 +38,7 @@ class Synthetic:
             observed_noise_rms=c['sigma'],effective_measurements=99,
             mask=dict(sha256='f'*64) if c['task']=='inpainting' else None)
         pairing = dict(entry='observed', suffix_rng_by_arm={k:dict(matched=True) for k in c['arms']})
+        pairing.update({k:'same' for k in rec.link.RNG})
         f,v,b = p.BUDGETS[c['host']]
         prefix = dict(seconds=5.,counts=counts(270,0,9)) if b else None
         est = dict(value=.101) if 'MAD' in c['arms'] else None
@@ -98,6 +99,10 @@ class Records(TestCase):
         self.assertEqual(len((pub/'paired_per_image.csv').read_text().splitlines()),81)
         self.assertNotIn('logs', files)
         stats = rec.read(pub/'statistics.json')
+        self.assertEqual(len(stats['costs']['retries']),1)
+        self.assertGreater(stats['costs']['retry_wall_seconds_lower_bound'],0.)
+        self.assertEqual(stats['costs']['success_sampling_seconds'],800.)
+        self.assertEqual(stats['actual']['actual_F'],33600)
         self.assertEqual(len(stats['cells']),4)
         self.assertEqual(next(iter(stats['cells'].values()))['comparisons']['K1-K0']['psnr_test']['family_size'],16)
         (pub/'paired_per_image.csv').write_text('edited')
@@ -136,6 +141,7 @@ class Records(TestCase):
         run = self.root/'fixture'
         pub = run/'fixture-P0'/'publish'
         cfg = dict(code={'commit':PIN}, checkpoints={'ffhq':'sha'},
+                   dependency=dict(mode='linked', parent='fixture-P0', manifest='seal', records='digest', csv='csv'),
                    assets={}, controllers={}, **{k:'locked' for k in (
                    'manifest_sha256','card_sha256','model_library','versions',
                    'device','kernel','metrics','precision')})
@@ -149,7 +155,7 @@ class Records(TestCase):
             cfg['controllers'][c['cell']] = c['dataset']
         rec.save(pub/'records.json',center)
         rec.save(pub/'resolved_config.json',cfg)
-        with patch.object(sync,'verified',return_value={'records.json':'digest'}):
+        with patch.object(sync,'verified',return_value={'records.json':'digest','manifest.json':'seal','paired_per_image.csv':'csv'}):
             result = rec.center_evidence(run/'fixture-P2',cfg,rows)
             self.assertEqual(len(result['pointers']),80)
             rows[5]['observation']['standard_noise']['sha256'] = 'a'*64

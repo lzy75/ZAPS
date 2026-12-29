@@ -76,7 +76,7 @@ class CpuLoops(TestCase):
             y = clean + case['sigma']*noise
             mask = r.rt.mask_of(op)
             n = y.numel() if mask is None else int(mask.sum())*3
-            return op, dict(y=y, mask=mask), dict(effective_measurements=n, y=r.TENSOR(y),
+            return op, dict(y=y, mask=mask, standard_noise=noise), dict(effective_measurements=n, y=r.TENSOR(y),
                 standard_noise=r.TENSOR(noise), mask=r.rt.masked_identity(mask),
                 observed_noise_rms=case['sigma'])
         with patch.object(r, 'observe', observe), patch.object(r, 'sampler', small), \
@@ -117,6 +117,7 @@ class CpuLoops(TestCase):
                     psf = kernel if n < 40 else None
                     op = tiny.tiny_operator(host,case,'cpu',psf)
                     payload = dict(y=r.rt.observe(op,truth,case),mask=r.rt.mask_of(op))
+                    payload['standard_noise'] = (payload['y'] - op.H(truth))/case['sigma']
                     meta = dict(y=r.TENSOR(payload['y']), mask=r.rt.masked_identity(payload['mask']))
                     with self.subTest(host=host,task=task), TemporaryDirectory() as d:
                         arms, pairing, _ = r.native_pair(case,model,wave,cfg,op,truth,payload,meta,psf,Path(d))

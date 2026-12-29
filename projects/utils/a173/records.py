@@ -10,6 +10,8 @@ from time import monotonic, time
 from .plan import (BUDGETS, CARD, METRICS, budget, digest, identity, matrix,
                    require, sigma_used, totals)
 from .stats import summarize
+from . import accounting, link
+from .link import evidence as center_evidence
 
 
 def save(path, data):
@@ -30,7 +32,8 @@ def valid_hash(value):
 def check_counts(c, f, v, b):
     require(c['forwards'] == c['forward_attempts'] == f and
             c['optimizer_backward_completed'] == c['optimizer_backward_attempts'] == b and
-            c.get('input_vjp_attempts', 0) == v and c.get('input_jvp_attempts', 0) == 0,
+            c.get('input_vjp_attempts', 0) == c.get('input_vjp_completed', 0) == v
+            and c.get('input_jvp_attempts', 0) == 0,
             'Attempted/actual work differs from plan')
 
 
@@ -46,6 +49,10 @@ def validate(row, case, fingerprint):
         require(valid_hash(obs['mask']['sha256']), 'Missing mask')
     else:
         require(obs['mask'] is None, 'Unexpected mask')
+    if 'historical_y' in obs:
+        s = obs['streams']
+        require(s['compared'] > 0 and valid_hash(s['initial_sha256']) and valid_hash(s['noise_sha256'])
+                and s['initial_sha256'] != s['noise_sha256'], 'Random stream record missing or coupled')
     f, v, b = BUDGETS[case['host']]
     if b:
         check_counts(row['prefix']['counts'], 270, 0, 9)
@@ -82,21 +89,27 @@ def artifacts(case):
     return names
 
 
-def get_case(root, case, fingerprint, execute):
+def get_case(root, case, fingerprint, execute, check=None):
     path = root/'cases'/case['key']
     path.mkdir(parents=True, exist_ok=True)
     marker = path/'completed.json'
     if not marker.exists():
         folder = Path(tempfile.mkdtemp(prefix='attempt-', dir=path))
+        started = monotonic()
         try:
             row = execute(case, folder)
+            row['case_wall_seconds'] = monotonic()-started
             row.update(case=case, protocol=fingerprint, attempt=folder.name)
             validate(row, case, fingerprint)
+            if check:
+                check(row)
             row['artifacts'] = {k: digest(folder/k) for k in artifacts(case)}
             save(folder/'paired.json', row)
             save(marker, dict(attempt=folder.name, sha256=digest(folder/'paired.json')))
         except BaseException as e:
-            save(folder/'failure.json', dict(case=case, error=repr(e)))
+            cost = accounting.snapshot(folder)
+            cost.update(elapsed_seconds=monotonic()-started, lower_bound=True)
+            save(folder/'failure.json', dict(case=case, error=repr(e), cost=cost))
             raise
     pointer = read(marker)
     require(re.fullmatch('attempt-[A-Za-z0-9_-]+', pointer['attempt']), 'Bad attempt reference')
@@ -113,9 +126,14 @@ def get_case(root, case, fingerprint, execute):
 def flatten(row):
     c, obs = row['case'], row['observation']
     data = {k:v for k,v in c.items() if k not in ('arms', 'representative')}
-    data.update(protocol_sha256=row['protocol'], source='records.json#'+c['key'],
+    data.update(protocol_sha256=row['protocol'], source='local:records.json#'+c['key'],
                 observation_sha256=obs['y']['sha256'], mask_sha256=(obs['mask'] or {}).get('sha256'),
                 standard_noise_sha256=obs['standard_noise']['sha256'], effective_M=obs['effective_measurements'],
+                historical_y=(obs.get('historical_y') or {}).get('status'),
+                historical_sha256=(obs.get('historical_y') or {}).get('sha256'),
+                measurement_stream=(obs.get('streams') or {}).get('noise_sha256'),
+                initial_stream=(obs.get('streams') or {}).get('initial_sha256'),
+                stream_length=(obs.get('streams') or {}).get('compared'),
                 order=','.join(c['arms']), timing_status=row['timing_status'],
                 prefix_seconds=(row['prefix'] or {}).get('seconds'), **budget(c))
     for name in sorted(row['arms']):
@@ -128,9 +146,10 @@ def flatten(row):
 
 def complete(rows, cases, fingerprint):
     require([r['case'] for r in rows] == cases, 'Missing, extra or reordered cases')
-    noise, seen = {}, set()
+    noise, seen, levels = {}, set(), {}
     for r, c in zip(rows, cases):
         validate(r, c, fingerprint)
+        link.compare(r, None, levels)
         key = c['dataset'], c['task'], c['image_id']
         sha = r['observation']['standard_noise']['sha256']
         require(noise.setdefault(key, sha) == sha, 'Noise draw changed across levels')
@@ -140,56 +159,16 @@ def complete(rows, cases, fingerprint):
     return summarize(rows)
 
 
-def center_evidence(root, config, rows):
-    """Only reference P0 in this run. Never substitute a different pin or cohort."""
-    batch = rows[0]['case']['batch']
-    if batch not in ('P2','P3'):
-        return None
-    from .sync import verified
-    center = root.parent/(root.parent.name+'-P0')
-    if not center.exists():
-        return dict(status='standalone', reason='P0 unavailable in this run')
-    manifest = verified(center, 'P0', config['code']['commit'])
-    pub = center/'publish'
-    baseline = read(pub/'resolved_config.json')
-    for k in ('card_sha256','manifest_sha256','model_library','kernel','metrics',
-              'versions','device','precision','code'):
-        require(config[k] == baseline[k], 'P0 protocol differs: '+k)
-    dataset = rows[0]['case']['dataset']
-    require(config['checkpoints'][dataset] == baseline['checkpoints'][dataset], 'P0 weights differ')
-    records = read(pub/'records.json')
-    pointers, errors = {}, {}
-    for row in rows:
-        c = row['case']
-        group = dataset+'_zaps_'+c['task']+'_n050'
-        key = group+'_'+c['image_id']
-        ref = records[key]
-        image = dataset+'_'+c['image_id']
-        require(baseline['assets'][image] == config['assets'][image] and
-                baseline['controllers'][group] == config['controllers'][c['cell']] and
-                all(ref['case'][k] == c[k] for k in ('image_sha256','seed','measurement_seed','task')) and
-                ref['observation']['standard_noise'] == row['observation']['standard_noise'],
-                'Noise comparison drift: '+key)
-        if batch == 'P2':
-            require(ref['observation']['y'] != row['observation']['y'], 'Reused y across true sigmas')
-        else:
-            require(all(ref['observation'][k] == row['observation'][k] for k in ('y','mask')) and
-                    all(ref['pairing'][k] == row['pairing'][k] for k in
-                        ('entry_cpu_rng','entry_cuda_rng','initial_noise','final_cpu_rng','final_cuda_rng')),
-                    'P0/P3 observation or RNG drift: '+key)
-            errors[key] = max(abs(row['arms'][a][metric]-ref['arms'][a][metric])
-                              for a in ('K0','K1') for metric in METRICS)
-            require(errors[key] <= 2e-5, 'P0/P3 shared control metric differs: '+key)
-        pointers[c['key']] = 'records.json#'+key
-    return dict(status='verified', source='synced_results/diag_a173_thesis20/'+center.name,
-                records_sha256=manifest['records.json'], pointers=pointers, max_abs_metric_error=errors)
-
-
 def export(root, cases, rows, config, elapsed):
     fingerprint = identity(config)
     report = complete(rows, cases, fingerprint)
+    actual = accounting.billed(rows)
+    require(actual == totals(cases), 'Observed work differs from planned budget')
     report.update(status='complete', pin=config['code']['commit'], protocol=fingerprint,
-                  actual=totals(cases), wall_seconds_through_sampling_last_attempt=elapsed,
+                  actual=actual, costs=accounting.aggregate(root, rows),
+                  common={k:config[k] for k in ('code','card_sha256','manifest_sha256','versions',
+                          'device','precision','dependency','evidence','history_sha256') if k in config},
+                  wall_seconds_through_sampling_last_attempt=elapsed,
                   prior_failures=len(list((root/'failures').glob('*.json'))),
                   center=center_evidence(root, config, rows))
     staging = Path(tempfile.mkdtemp(dir=root, prefix='assembly-'))
@@ -209,11 +188,16 @@ def export(root, cases, rows, config, elapsed):
         writer.writeheader()
         writer.writerows(data)
     text = [f"A173 {cases[0]['batch']} complete | {len(rows)} cases | {report['pin']}",
-            str(report['actual']), 'Reused panel. Exploratory only. Time ratio is paired median.']
+            str(report['actual']), 'Reused panel. Exploratory only. Time ratio is paired median.',
+            'Retry work (lower bound): '+str(report['costs']['retry_counts_lower_bound']),
+            'Success sampling/evaluation s: '+str((report['costs']['success_sampling_seconds'],
+                                                   report['costs']['success_evaluation_seconds']))]
     if report['center']:
         text.append('P0 center: '+report['center']['status'])
     for key, group in report['cells'].items():
-        text.append(key+' n=20')
+        text.append(key+' n=20 timing='+str(group['timing_status']))
+        if not group['timing_qualified']:
+            text.append('Shared/unknown timing: descriptive only. No stable gain claim.')
         for arm, m in sorted(group['means'].items()):
             text.append(f"  {arm} PSNR/SSIM/LPIPS {m['psnr']:.5f}/{m['ssim']:.6f}/{m['lpips']:.6f}"
                         f"  RMSE={m['physical_rmse']:.5f} mean_s={m['seconds']:.2f}")
@@ -222,7 +206,7 @@ def export(root, cases, rows, config, elapsed):
             text.append(f"  {name} dPSNR={p['mean']:+.6f} wins={p['wins']}/20"
                         f" dSSIM={item['ssim']['mean']:+.6f} dLPIPS={item['lpips']['mean']:+.6f}"
                         f" pHolm={item['psnr_test']['p_holm']:.6g} x{item['median_time_ratio']:.3f}"
-                        f" joint={item['joint_screen']}")
+                        f" numeric_only={item['joint_screen']} qualified={item['qualified_screen']}")
     (staging/'SUMMARY.txt').write_text('\n'.join(text)+'\n')
     save(staging/'manifest.json', {p.relative_to(staging).as_posix():digest(p)
                                    for p in staging.rglob('*') if p.is_file()})
@@ -239,17 +223,40 @@ def run(root, batch, production):
     require(not (root/'publish').exists(), 'Already exported, use sync-only')
     try:
         save(state, dict(status='qualifying', batch=batch))
-        config = production.qualify(cases)
-        fingerprint = identity(config)
+        if batch == 'P0':
+            link.reject_late_center(root)
         cfg = root/'resolved_config.json'
+        pin = getattr(production,'pin',None)
+        if pin is None and (root/'identity.json').exists():
+            pin = read(root/'identity.json')['pin']
+        parent = link.parent(root, batch, pin)
+        if cfg.exists():
+            require(read(cfg)['dependency'] == link.mode(parent), 'P0 identity or mode changed')
+        config = production.qualify(cases)
+        config['dependency'] = link.mode(parent)
+        link.compatible(config, cases, parent)
+        fingerprint = identity(config)
         if cfg.exists():
             require(identity(read(cfg)) == fingerprint, 'Protocol changed on resume')
         else:
             save(cfg, config)
+        # Check all existing files and cross-batch links before the first new case.
+        ready, levels = {}, {}
+        for c in cases:
+            if (root/'cases'/c['key']/'completed.json').exists():
+                row = get_case(root, c, fingerprint, None)
+                link.compare(row, parent, levels)
+                ready[c['key']] = row
         for case in cases:
             active = case['key']
             save(state, dict(status='running', active=active, completed=len(rows)))
-            rows.append(get_case(root, case, fingerprint, production))
+            if active in ready:
+                rows.append(ready[active])
+            else:
+                if hasattr(production, 'set_references'):
+                    production.set_references(case, parent, levels)
+                rows.append(get_case(root, case, fingerprint, production,
+                                     lambda row: link.compare(row, parent, levels)))
             print('A173', len(rows), '/', len(cases), active, flush=True)
         active = 'completeness'
         export(root, cases, rows, config, monotonic()-start)

@@ -75,7 +75,7 @@ def matrix(batch):
                         2000 if host == 'pigdm' else 1000)
                     shift = (j + index) % len(arms)
                     yield dict(batch=batch, dataset=dataset, host=host, task=task,
-                               image_id=image_id, image_sha256=sha, seed=1000+n,
+                               image_id=image_id, image_sha256=sha, seed=1731000+n,
                                measurement_seed=offset+n, mask_seed=2001000+n, kernel_seed=3000+n,
                                sigma=sigma, key=cell+'_'+image_id, cell=cell,
                                arms=arms[shift:] + arms[:shift], representative=j == 0)

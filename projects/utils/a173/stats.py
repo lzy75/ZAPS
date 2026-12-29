@@ -89,6 +89,9 @@ def summarize(records):
             image_ids=[r['case']['image_id'] for r in rows],
             observations=[r['observation']['y']['sha256'] for r in rows],
             means={}, comparisons={})
+        stats['timing_status'] = {k:sum(r['timing_status'] == k for r in rows)
+                                  for k in sorted({r['timing_status'] for r in rows})}
+        stats['timing_qualified'] = all(r['timing_status'] == 'no_other_pid_sampled' for r in rows)
         for arm in case['arms']:
             stats['means'][arm] = {m: mean(r['arms'][arm][m] for r in rows)
                                   for m in (*METRICS, 'seconds', 'physical_rmse')}
@@ -114,4 +117,5 @@ def summarize(records):
             item['joint_screen'] = (item['psnr']['mean'] >= .1 and item['psnr']['wins'] >= 15
                                     and item['psnr_test']['p_holm'] <= .05 and item['ssim']['mean'] >= 0
                                     and item['lpips']['mean'] <= 0 and item['median_time_ratio'] <= 1.2)
+            item['qualified_screen'] = item['joint_screen'] and cell['timing_qualified']
     return result

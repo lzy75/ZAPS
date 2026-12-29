@@ -7,7 +7,9 @@ import math
 import os
 from pathlib import Path
 from time import monotonic
-import shutil
+import subprocess
+
+from . import accounting, archive, link
 from unittest.mock import patch
 
 from utils import diag_a172_holdout_pigdm as parent
@@ -163,9 +165,18 @@ def selector(off, expected):
             'Native selector coverage mismatch')
 
 
+def independent(initial, noise):
+    # Use identical encodings, including on the common prefix for compressed observations.
+    n = min(initial.numel(), noise.numel())
+    a, b = (TENSOR(x.detach().reshape(-1)[:n])['sha256'] for x in (initial, noise))
+    require(n > 0 and a != b, 'Measurement and sampler use the same random stream')
+    return dict(compared=n, initial_sha256=a, noise_sha256=b)
+
+
 def native_pair(case, model, wave, cfg, op, truth, payload, meta, kernel, folder):
     import torch
     pairing, arms, outputs = None, {}, {}
+    phases = {}
     for arm in case['arms']:
         mode = 'BASE' if arm == 'BASE' else 'OURS'
         y = payload['y'].to(model.device)
@@ -173,8 +184,19 @@ def native_pair(case, model, wave, cfg, op, truth, payload, meta, kernel, folder
         def sample():
             return rt.reconstruct(cfg, case, mode, model, wave, y, meta['mask'], kernel, counts)
         expected = 0 if mode == 'BASE' else len(cfg['grid'])
-        with selector(arm == 'OFF', expected) as weights, rt.counted(model) as counts:
-            (out, state, trace), seconds = rt.clock.clocks(torch.cuda.synchronize, sample)
+        def check(_module, args):
+            if counts['forward_attempts'] == 1:
+                streams = independent(args[0], payload['standard_noise'])
+                require(meta.setdefault('streams',streams) == streams, 'Native initial state differs')
+        try:
+            with selector(arm == 'OFF', expected) as weights, rt.counted(model) as counts, \
+                 model.model.register_forward_pre_hook(check):
+                phases[arm] = counts
+                (out, state, trace), seconds = rt.clock.clocks(torch.cuda.synchronize, sample)
+        finally:
+            # A failed first arm has no completed output. Keep its partial phase ledger.
+            write(folder/'run.json', dict(case=case, observation=meta, arms=arms,
+                                         phase=arm, pairing=pairing, counts=phases))
         require(TENSOR(y) == meta['y'] and state['entry'] and (pairing is None or pairing == state),
                 'Pair entry, RNG or observation mismatch')
         pairing = state
@@ -194,7 +216,8 @@ def native_pair(case, model, wave, cfg, op, truth, payload, meta, kernel, folder
         torch.save(out, folder / (arm+'.pt'))
         if case['representative']:
             outputs[arm] = out
-        write(folder / 'run.json', dict(case=case, observation=meta, arms=arms, pairing=pairing))
+        write(folder/'run.json', dict(case=case, observation=meta, arms=arms, phase=arm,
+                                     pairing=pairing, counts=phases))
     return arms, pairing, outputs
 
 def observe(case, truth, device, kernel):
@@ -234,14 +257,44 @@ def observe(case, truth, device, kernel):
                              effective_measurements=error.numel(), gate=gate)
 
 
-def sample(case, model, wave, truth, kernel, cfg, folder):
+def sample(case, model, wave, truth, kernel, cfg, folder, references=None, controls=()):
+    counts = dict(forward_attempts=0, forwards=0)
+    def before(*args):
+        counts['forward_attempts'] += 1
+    def after(*args):
+        counts['forwards'] += 1
+    with model.model.register_forward_pre_hook(before,prepend=True), model.model.register_forward_hook(after):
+        try:
+            return _sample(case, model, wave, truth, kernel, cfg, folder, references, controls)
+        finally:
+            write(folder/'observed.json', counts)
+
+
+def _sample(case, model, wave, truth, kernel, cfg, folder, references, controls):
     import torch
+    require(case['seed'] != case['measurement_seed'], 'Measurement seed alias')
     op, payload, meta = observe(case, truth, model.device, kernel)
+    if references is not None:
+        meta['historical_y'] = archive.compare(case, payload, references[case['key']])
     torch.save(payload, folder / 'observation.pt')
+    # Before any model evaluation, compare every available measurement.
+    for ref in controls:
+        prior = ref['observation']
+        require(prior['standard_noise'] == meta['standard_noise'], 'Standard noise changed')
+        if case['batch'] == 'P2':
+            require(prior['y']['sha256'] != meta['y']['sha256'], 'Reused y across noise levels')
+        else:
+            require(prior['y'] == meta['y'] and prior['mask'] == meta['mask'], 'P3 observation drift')
     estimate = mad(payload['y'].numpy()) if 'MAD' in case['arms'] else None
     prefix = None
     if case['host'] == 'zaps':
         adapter = Fork(case, estimate)
+        def check(_zaps, _y, initial, _adam):
+            streams = independent(initial, payload['standard_noise'])
+            for ref in controls:
+                require(ref['pairing']['initial_noise'] == p0.tensor_id(initial), 'Shared initial changed')
+            require(meta.setdefault('streams',streams) == streams, 'ZAPS initial state changed')
+        adapter.check_prefix = check
         row = p0.sample_case(case, folder, truth, payload, model, meta, kernel=kernel,
                              experiment=adapter)
         require(row['status'] == 'complete', 'ZAPS suffix incomplete')
@@ -266,11 +319,41 @@ def sample(case, model, wave, truth, kernel, cfg, folder):
                 mad=estimate, prefix=prefix)
 
 
+BACKBONE = '7be5be791159472b1fbf3c69796f7cb30dca7ad8466c2df70058c37116cdee02'
+CALIBRATION = 'df73285e35b22355a2df87cdb6b70b343713b667eddbda73e1977e0c860835c0'
+
+
+def metric_assets():
+    import lpips
+    import torch
+    from torchvision.models import AlexNet_Weights
+    filename = AlexNet_Weights.IMAGENET1K_V1.url.rsplit('/', 1)[-1]
+    p0.file_id(Path(torch.hub.get_dir())/'checkpoints'/filename, BACKBONE)
+    p0.file_id(Path(lpips.__file__).parent/'weights/v0.1/alex.pth', CALIBRATION)
+
+
+def device_id(info):
+    import torch
+    driver = subprocess.check_output(['nvidia-smi','--id='+info['uuid'],
+        '--query-gpu=driver_version','--format=csv,noheader,nounits'],text=True,timeout=20).strip()
+    cudnn = torch.backends.cudnn.version()
+    require(driver and cudnn, 'Missing CUDA driver or cuDNN')
+    fields = ('uuid','torch_device','cuda_build','python','platform_node','torch_threads')
+    return dict(driver=driver, cudnn=cudnn, **{k:info[k] for k in fields})
+
+
 class Production:
     def __init__(self, root, pin, gpu):
         self.root, self.pin, self.gpu = root, pin, gpu
         self.loaded = self.model = self.wave = None
         self.paths, self.configs, self.checkpoints = {}, {}, {}
+        self.controls = []
+
+    def set_references(self, case, parent, levels):
+        self.controls = [parent[2][link.keys(case)[2]]] if parent else []
+        other = levels.get((case['task'], case['image_id']))
+        if other is not None:
+            self.controls.append(other)
 
     def qualify(self, cases):
         import numpy as np
@@ -280,8 +363,8 @@ class Production:
         code = parent.delivery.code_identity()
         require(code['commit'] == self.pin and parent.delivery.git('merge-base', BASE, self.pin) == BASE,
                 'Unpinned code or missing A172 parent')
-        require(len(cases)*12*1024**2 <= shutil.disk_usage(self.root).free,
-                'Insufficient storage for per-image tensors')
+        accounting.admit(self.root, cases)
+        self.references = archive.historical(cases)
         kernel = p0.file_id(os.getenv('A173_KERNEL', str(parent.a160.A102/'motion_kernel.npy')), KERNEL_SHA)
         self.kernel = np.load(kernel['path'], allow_pickle=False)
         require(self.kernel.shape == (61, 61) and self.kernel.dtype == np.float32 and
@@ -325,7 +408,10 @@ class Production:
             tensors.add(fingerprint['sha256'])
             assets[key] = dict(**asset, tensor=fingerprint)
             self.paths[key] = asset['path']
+        metric_assets()
         metric = p0.metric_gate(truth)
+        require(metric['backbone']['sha256'] == BACKBONE and
+                metric['calibration']['sha256'] == CALIBRATION, 'Metric assets changed')
         metric.pop('seconds')
         metric.pop('values')  # Smoke input differs between batches. Freeze the implementation.
         metric['code_sha256'] = digest(PROJECTS/'utils/metrics.py')
@@ -334,17 +420,18 @@ class Production:
         write(self.root/'admission.json', devices)
         self.uuid = devices[cases[0]['dataset']]['uuid']
         versions = {p: importlib.metadata.version(p) for p in
-                    ('torch', 'torchvision', 'numpy', 'Pillow', 'scipy', 'scikit-image', 'lpips')}
+                    ('torch', 'torchvision', 'numpy', 'Pillow', 'scipy', 'scikit-image', 'lpips','PyWavelets')}
         device = devices[cases[0]['dataset']]
         return dict(code=code, card_sha256=digest(CARD), manifest_sha256=IMAGE_SHA,
-                    evidence=RESULTS, assets=assets, checkpoints=self.checkpoints,
+                    evidence=RESULTS, history_sha256=archive.SHA, history_sources=archive.SOURCES,
+                    assets=assets, checkpoints=self.checkpoints,
                     model_library=libs, kernel=kernel, metrics=metric, versions=versions,
                     measurement_domain='unclipped y in model [-1,1] units',
                     mask='RGB shared retain 0.30, PiGDM seed=kernel_seed, else mask_seed',
                     motion_sha256=KERNEL_SHA, gaussian='61x61 sigma=3, PiGDM circular',
                     sr='4x Resizer, FFHQ native legacy, exact physical Ht, PiGDM avg_pool2d',
                     feedback='full native scalar, t<=99 native K1, ZAPS final 30',
-                    device={k: device[k] for k in ('uuid', 'torch_device', 'cuda_build', 'python')},
+                    device=device_id(device),
                     precision='LEGACY_IEEE', controllers=self.configs, cases=cases)
 
     def __call__(self, case, folder):
@@ -384,8 +471,11 @@ class Production:
             kernel = self.kernel if case['task'] == 'motion_deblur' else None
             torch.cuda.reset_peak_memory_stats()
             with rt.a154.confirmed.gpu_samples(self.uuid) as samples:
-                result = sample(case, self.model, self.wave, truth, kernel,
-                                self.configs[case['cell']], folder)
+                try:
+                    result = sample(case, self.model, self.wave, truth, kernel,
+                                    self.configs[case['cell']], folder, self.references, self.controls)
+                finally:
+                    write(folder/'load.json', samples)
             result['timing_status'] = rt.a154.confirmed.timing_status(samples)
             result['model_load_seconds'] = load_seconds
             result['case_peak_bytes'] = dict(allocated=torch.cuda.max_memory_allocated(),

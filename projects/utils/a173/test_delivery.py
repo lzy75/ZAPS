@@ -92,6 +92,12 @@ exit "${FAIL_SAMPLE:-0}"
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(self.calls.read_text().splitlines(),['P0 0','P1P 0','P1D 0','P2 0','P3 0'])
 
+    def test_cannot_switch_standalone_to_queue(self):
+        self.assertEqual(self.launch(A173_BATCH='P3').returncode,0)
+        run = next((self.dir/'out').iterdir())
+        self.assertEqual(self.launch(A173_BATCH='all',A173_RESUME=run.name).returncode,65)
+        self.assertEqual(self.calls.read_text(),'P3 1\n')
+
     def test_unsafe_gpu_and_resume_rejected(self):
         for kwargs in (dict(A173_GPU='0;exit'), dict(A173_RESUME='../path-traversal')):
             self.assertNotEqual(self.launch(**kwargs).returncode,0)
@@ -125,6 +131,24 @@ class Transport(TestCase):
     def attempt(self, files, factory=sync.Git):
         with TemporaryDirectory() as directory:
             return sync.attempt(factory(directory,None),self.origin,self.prefix,files)
+
+    def test_only_public_outputs_reach_remote_tree(self):
+        from .test_records import Synthetic
+        from .plan import matrix
+        run = self.root/'runfixture-P1P'
+        run.mkdir()
+        with redirect_stdout(io.StringIO()), patch.object(sync, 'ROUTES', (('local', self.origin, None),)):
+            records.run(run, 'P1P', Synthetic())
+            sync.publish(run, 'P1P', PIN)
+            sync.publish(run, 'P1P', PIN)
+        prefix = 'synced_results/diag_a173_thesis20/'+run.name+'/'
+        files = self.git('-C',str(self.remote),'ls-tree','-r','--name-only',sync.REF).splitlines()
+        expected = {'statistics.json','paired_per_image.csv','SUMMARY.txt'}
+        expected.update('representative/'+c['key']+'_'+arm+'.png'
+                        for c in matrix('P1P') if c['representative'] for arm in c['arms'])
+        self.assertEqual(set(files), {'other.txt'} | {prefix+k for k in expected})
+        self.assertEqual(len(expected),13)
+        self.assertTrue((run/'publish/records.json').is_file())
 
     def test_fast_forward_and_collision(self):
         tip = self.attempt(self.files)
@@ -196,7 +220,8 @@ exit 12
         (self.root/'publish/SUMMARY.txt').write_text('fixture only')
         records.save(self.root/'identity.json',dict(pin=PIN,batch='P0',card_sha256=digest(CARD)))
         records.save(self.root/'status.json',dict(status='complete'))
-        with patch.object(cli,'approved'),patch.object(cli,'publish',side_effect=sync.TransportError('fixture')), \
+        with patch.object(cli,'approved'),patch.object(cli,'verified'), \
+             patch.object(cli,'publish',side_effect=sync.TransportError('fixture')), \
              patch.object(cli.traceback,'print_exc'),redirect_stdout(io.StringIO()):
             self.assertEqual(cli.dispatch(SimpleNamespace(root=self.root,batch='P0',pin=PIN)),75)
         self.assertEqual(records.read(self.root/'status.json')['status'],'complete')

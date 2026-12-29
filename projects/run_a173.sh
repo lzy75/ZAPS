@@ -27,6 +27,13 @@ dir=$base/$run
 printf 'A173 run=%s pin=%s gpu=%s directory=%s\n' "$run" "$pin" "$gpu" "$dir"
 exec 9>"$dir/.queue.lock"
 flock -n 9
+# A sealed standalone batch must never be silently promoted into an all queue.
+if [[ -n ${A173_RESUME:-} ]]; then
+    [[ -f $dir/.mode && $(cat "$dir/.mode") == "$batch" ]] || exit 65
+else
+    printf '%s\n' "$batch" > "$dir/.mode"
+    if [[ $batch == all ]]; then touch "$dir/.linked"; fi
+fi
 tree=$dir/checkout
 if [[ ! -e $tree ]]; then
     git worktree add --quiet --detach "$tree" "$pin"
