@@ -14,13 +14,13 @@ from utils.a173 import plan, records, runtime as old
 from utils.a173.test_records import Synthetic
 from utils.test_a161_imagenet import SyntheticScore
 from utils.diag_ffhq_four_tasks_unit import original_motion_kernel
-from . import __main__ as cli, diagnostics, reuse, sampling
+from . import __main__ as cli, diagnostics, guard, reuse, sampling
 from .plan import BASE, CARD, CLEAR, TREE, matrix
 
 PIN = 'd'*40
 read, save = records.read, records.save
 METRICS = dict(psnr=25., ssim=.7, lpips=.25, raw_mse=.01)
-SAMPLE = [dict(monotonic_seconds=2.,foreign_pids=[])]
+SAMPLE = [dict(monotonic_seconds=2.,foreign_pids=[],gpu_uuid='cpu')]
 
 
 def prepared(c, x, kernel):
@@ -58,12 +58,16 @@ class Fixture(Synthetic):
         self.stop = None
         self.reject = False
 
+    def preflight(self, prior):
+        pass
+
     def qualify(self, cases):
         config = dict(code=dict(commit=BASE if self.is_parent else PIN,tree=TREE),
             cases=cases, card_sha256=plan.digest(plan.CARD if self.is_parent else CARD),
             versions={}, model_library={}, history_sha256='fixture', blur_policy_sha256='fixture',
             motion_sha256='fixture', sr='DPS', manifest_sha256=plan.IMAGE_SHA,
-            device={'uuid':'cpu'}, metrics={}, precision='LEGACY_IEEE',
+            device={'uuid':'cpu'}, device_binding=dict(logical=0,uuid='cpu',index='cpu',requested='cpu'),
+            metrics={}, precision='LEGACY_IEEE',
             kernel={'sha256':plan.KERNEL_SHA}, checkpoints={'imagenet':dict(sha256='fixture')},
             controllers={c['cell']:dict(sampler=tiny(c),grid=old.protocol.grid()[::-1]) for c in cases},
             assets=dict(imagenet_00000=dict(tensor=old.TENSOR(self.x),sha256=matrix()[0]['image_sha256'])))
@@ -104,6 +108,7 @@ class Fixture(Synthetic):
             row.update(timing_status=CLEAR)
             return row
         row = self.fake(c,folder)
+        save(folder/'load.json',SAMPLE)
         row.update(source=dict(path='cold',reason='fixture',clock_ok=True),audit={},timing_status=CLEAR)
         if diagnostics.probe(c):
             row['audit'] = dict(terminal={'K0':{},'K1':{}},directions=[dict(t=t) for t in diagnostics.PROBES])
@@ -139,7 +144,10 @@ class Paths(TestCase):
     def setUp(self):
         self.engine.stop, self.engine.reject = None, False
         self.engine.calls.clear()
-        self.args = SimpleNamespace(root=self.top/self._testMethodName,pin=PIN,gpu='cpu')
+        root = self.top/self._testMethodName/(self._testMethodName+'-screen')
+        root.mkdir(parents=True)
+        self.args = SimpleNamespace(root=root,pin=PIN,gpu='cpu')
+        save(root/'identity.json',guard.identity(root,PIN,'cpu',plan.digest(CARD)))
         self.output, self.err = io.StringIO(), io.StringIO()
         self.addCleanup(setattr,self.engine,'reject',False)
 
@@ -231,6 +239,19 @@ class Paths(TestCase):
         for key in ('entry_cpu_rng','final_cpu_rng','initial_noise'):
             route,_ = self.engine.parent.select(case,*self.engine.prepared[:2],dict(expected,**{key:{}}),adapter)
             self.assertEqual(route['path'],'cold')
+        proof = self.engine.parent.prior.pop('device_binding')
+        source,_ = self.engine.parent.select(case,*self.engine.prepared[:2],expected,adapter)
+        self.assertEqual(source['path'],'prefix')
+        self.assertFalse(source['clock_ok'])
+        self.engine.parent.prior['device_binding'] = proof
+        real = reuse.verified_bytes
+        def mixed(folder,name,digest):
+            data = real(folder,name,digest)
+            return b'[{"gpu_uuid":"other","foreign_pids":[]}]' if name=='load.json' else data
+        with patch.object(reuse,'verified_bytes',mixed):
+            source,_ = self.engine.parent.select(case,*self.engine.prepared[:2],expected,adapter)
+            self.assertEqual(source['path'],'prefix')
+            self.assertFalse(source['clock_ok'])
         prefix['optimizer']['state'][0]['step'] += 1
         with self.assertRaisesRegex(ValueError,'Adam'):
             reuse.check_entry(prefix,adapter.sampler,adapter.grid,expected)
@@ -269,7 +290,7 @@ class Paths(TestCase):
         kernel = original_motion_kernel(0)
         x, net = self.engine.x,self.engine.net
         with TemporaryDirectory() as d:
-            row = sampling.attempt(c,net,x,kernel,Path(d),prepared(c,x,kernel),
+            row = sampling.attempt(c,net,x,kernel,Path(d).resolve(),prepared(c,x,kernel),
                                    reuse.Parent({},Path(d)),None)
         self.assertEqual(row['source']['path'],'cold')
         self.assertEqual(row['arms']['B']['counts']['input_vjp_attempts'],0)

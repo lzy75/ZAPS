@@ -10,8 +10,8 @@
   - 用户批准「按照新的方式尝试实验」，鞭鞭方向签结 msg_affe5a8768e8
 来源分类: 实验方案，背景数字为服务器回传
 相对上一版的改动: 新增 B 后缀，A 仅同状态审计
-未决项 / 待核: 独立初评、发布绑定、服务器原件核验与实测
-状态: 草案，待独立评审
+未决项 / 待核: 独立复评、发布绑定、服务器原件核验与实测
+状态: 首个候选退回，入口修订待独立复评
 ---
 
 # A174 · 条件高斯后验均值校正双格开发快筛
@@ -44,10 +44,12 @@ K1 无正 PSNR 增益则保留比例不可解释。时钟按 A173 共享前缀�
 
 ## 5 产物与运行
 
-候选入口 projects/run_a174.sh、utils/a174/terminal_v1.draft。双签后由用户在 Ubuntu 运行绑定完整发布 SHA 的短命令，默认物理 GPU 1，可用 A174_GPU 覆盖。新根 /data0/lzy/ZAPS-results/diag_a174_cond_gaussian/<run>/，A174_RESUME 仅接受同身份 run ID。保留卡、配置、状态、日志、逐图成功指针与尝试、张量、轨迹和计数。封存后先打印完整 SUMMARY，再尝试同步 SUMMARY.txt、paired_per_image.csv、statistics.json 与两格首图三臂 PNG 至 origin/results/latest-sync。回传失败保留本地路径与实验退出码。结果、解释和后续均待实跑。
+四行草稿 projects/utils/a174/terminal_v1.draft 经根目录 a174.sh 载入同一提交的 projects/run_a174.sh。双签后由用户在 Ubuntu 运行绑定完整发布 SHA 的短命令，默认物理 GPU 1，可用 A174_GPU 覆盖。新根 /data0/lzy/ZAPS-results/diag_a174_cond_gaussian/<run>/，A174_RESUME 只读核对批次、提交、请求卡号、卡摘要和路径后才可续跑。保留卡、配置、状态、日志、逐图成功指针与尝试、张量、轨迹和计数。封存、恢复和重传均逐图复验成功尝试、原件及监控。先打印完整 SUMMARY，再按 SSH 22、SSH 443、HTTPS HTTP/1.1 核对目标并尝试同步 SUMMARY.txt、paired_per_image.csv、statistics.json 与两格首图三臂 PNG 至 origin/results/latest-sync。回传失败保留本地路径与实验退出码。结果、解释和后续均待实跑。
+
+采样前须核对物理卡与框架逻辑设备 0 的唯一 UUID，同一 UUID 用于准入、PID 监控和时钟资格。原 A173 仅记录管理端 UUID，缺少框架侧证明的父件最多复用已核前缀。此时同前缀重测 K0/K1，旧前缀时间只作描述，运动时钟门不能判过。
 
 ## 评审记录
 
-2026-12-30 鞭鞭已按 Orca msg_affe5a8768e8 对上述方向签结，用户已批准「按照新的方式尝试实验」。未获独立初评或具体提交核定。下方按 A173 approval.verify 的八字段格式追加两条绑定记录，方向行应说明既有签结及本次落卡日期，禁止冒填独立意见。
+2026-12-30 鞭鞭已按 Orca msg_affe5a8768e8 对上述方向签结，用户已批准「按照新的方式尝试实验」。同日测测独立初评退回 125157c3825c8081474c467d828f864c2f38d7bc。按 independent_review_v1.md 的 R1–R4 修订入口，见 implementation_verification_v2.md，等待新会话复评。下方按 A173 approval.verify 的八字段格式追加两条绑定记录，方向行应说明既有签结及本次落卡日期，禁止冒填独立意见。
 
 ## 本轮复评签批

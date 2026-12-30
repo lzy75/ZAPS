@@ -8,7 +8,8 @@ import torch
 
 from utils.a173 import runtime as old
 from utils.a173.plan import digest, identity, require
-from utils.a173.records import save
+from .guard import save
+from . import device
 from utils.historical_ffhq_runtime import precision
 from . import diagnostics as diag, reuse, solver
 from .plan import BASE, CARD
@@ -217,9 +218,17 @@ def sample(case, model, truth, kernel, folder, prepared, parent, force_cold=None
 
 
 class Production(old.Production):
+    def preflight(self, prior):
+        binding = device.bind(self.gpu)
+        require(prior is None or prior.get('device_binding')==binding, 'Resume GPU changed')
+        return binding
+
     def qualify(self, cases):
         from modules.diffusion_model import _precompute_diffusion_params
+        binding = self.preflight(None)
         cfg = super().qualify(cases)
+        require(self.uuid == cfg['device']['uuid'] == binding['uuid'], 'GPU changed during admission')
+        cfg['device_binding'] = binding
         require(old.parent.delivery.git('merge-base', BASE, self.pin) == BASE, 'Missing A173 ancestor')
         self.alpha_clock = p0.tensor_id(_precompute_diffusion_params()['alphas_cumprod'])
         cfg.update(experiment='A174', card_sha256=digest(CARD), parent_pin=BASE,
@@ -232,6 +241,7 @@ class Production(old.Production):
         from modules.diffusion_model import ImageNetDiffusionModel
         from utils.a67_model_freeze import frozen_network
 
+        require(device.framework_uuid()==self.uuid, 'Sampling UUID drift')
         path = self.paths['imagenet_'+case['image_id']]
         require(digest(path) == case['image_sha256'], 'Image changed')
         truth = old.rt.load_truth('zaps', path)
@@ -259,7 +269,7 @@ class Production(old.Production):
                                      self.parent, self.cold_reason)
                 finally:
                     save(folder/'load.json', samples)
-            save(folder/'load.json', samples)
+            save(folder/'load.json', [dict(s,gpu_uuid=self.uuid) for s in samples])
             result.update(timing_status=monitor.timing_status(samples), model_load_seconds=load_seconds,
                 case_peak_bytes=dict(allocated=torch.cuda.max_memory_allocated(),
                                      reserved=torch.cuda.max_memory_reserved()))

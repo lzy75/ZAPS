@@ -1,4 +1,4 @@
 (set -eo pipefail;cd ~/ZAPS;u=https://github.com/lzy75/ZAPS
 p=RELEASE_SHA_40_HEX_REQUIRED;git cat-file -e $p||
-timeout 2m git -c http.proxy= -c http.version=HTTP/1.1 fetch \
-$u $p;git cat-file blob $p:projects/run_a174.sh|bash -s -- $p)
+timeout 2m git -c http.$u.proxy= -c http.$u.version=HTTP/1.1 \
+fetch --no-write-fetch-head $u $p;git show $p:a174.sh|bash -s $p)

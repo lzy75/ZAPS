@@ -14,6 +14,7 @@ from utils.a173.records import read
 from utils.diag_zaps_sampler_parity import rng_state
 from utils.no_learning_replay import noise_from_seed
 from .plan import BASE, CLEAR, P0, TREE
+from .device import proven
 
 p0 = runtime.p0
 DAMAGED = (ValueError, OSError, RuntimeError, KeyError, TypeError, IndexError,
@@ -121,7 +122,10 @@ class Parent:
                     clock_ok=False, previous_timing=row['timing_status'])
         try:
             load = json.loads(verified_bytes(source, 'load.json', row['artifacts']['load.json']))
+            require(proven(self.prior) and proven(self.config),
+                    'Missing verified framework UUID for P0 or current clock')
             require(self.prior['device'] == self.config['device'] and
+                    all(s['gpu_uuid']==self.prior['device_binding']['uuid'] for s in load) and
                     runtime.rt.a154.confirmed.timing_status(load) == row['timing_status'] == CLEAR,
                     'P0 timing shared, unknown or different device')
             journal = json.loads(verified_bytes(source, 'run.json', row['artifacts']['run.json']))
