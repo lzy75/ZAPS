@@ -65,3 +65,4 @@ K1 无正 PSNR 增益则保留比例不可解释。时钟按 A173 共享前缀�
 2026-12-30 鞭鞭已按 Orca msg_affe5a8768e8 对上述方向签结，用户已批准「按照新的方式尝试实验」。同日测测独立初评退回 125157c3825c8081474c467d828f864c2f38d7bc，修订见 implementation_verification_v2.md。独立复评又退回 6037d3508689df75a15ef5147807ebffe35dd317。按 independent_review_v2.md 的剩余 R1–R3 和本轮派单修订取证与入口，见 implementation_verification_v3.md，等待复评。下方按 A173 approval.verify 的八字段格式追加两条绑定记录，方向行应说明既有签结及本次落卡日期，禁止冒填独立意见。
 
 ## 本轮复评签批
+测测独立初评｜通过｜测测（gpt-6.3-astra，effort=xhigh，原独立初评会话）｜2026-12-31｜c3995d1fc6fdeb983e592810f940a5ccbfbba45d｜59c2b96841e7063cf903a747c5ba4b535c531f335f5da5ccfdd56e373f23c938｜1397483db09c141cb58b9b20e34265034efb4b7e74777fcfb5853b73df0f5efd｜限本卡 ImageNet 双格各十图开发筛选。写入与封存、异常恢复、首取及回传、配对与预算通过本地复评。旧 P0 缺设备证明时超分优先复用可信前缀，运动同种子冷跑，只用合格完整方法时钟核验 1.20。须完成方向绑定与发布核验，服务器原件、设备、计时和收益待实跑。
