@@ -1,14 +1,18 @@
 """Reuse A173's train_prefix, real K0/K1, final backward, metrics and action counters."""
 from collections import Counter
 from copy import deepcopy
+from hashlib import sha256
+import io
 import math
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic
 
 import torch
 
 from utils.a173 import runtime as old
 from utils.a173.plan import digest, identity, require
-from .guard import save
+from .guard import save, store
 from . import device
 from utils.historical_ffhq_runtime import precision
 from . import diagnostics as diag, reuse, solver
@@ -82,13 +86,49 @@ def verify_b(trace, grid, n, counts, module):
                                  for p in trace)/steps)
 
 
+def checked_tensor(path, value):
+    """Validate the actual serialization, then bind the file to those bytes."""
+    def same(a,b):
+        if torch.is_tensor(a):
+            require(torch.is_tensor(b) and a.shape==b.shape and a.dtype==b.dtype and
+                    torch.isfinite(b).all() and torch.equal(a.detach().cpu(),b),
+                    'Tensor serialization mismatch: '+path.name)
+        elif isinstance(a,dict):
+            require(a.keys()==b.keys(), 'Tensor bundle fields changed')
+            for key in a:
+                same(a[key],b[key])
+        elif isinstance(a,(list,tuple)):
+            require(type(a)==type(b) and len(a)==len(b), 'Tensor bundle length changed')
+            for x,y in zip(a,b):
+                same(x,y)
+        else:
+            require(a==b, 'Tensor bundle metadata changed')
+    buf = io.BytesIO()
+    torch.save(value,buf)
+    raw = buf.getvalue()
+    same(value,reuse.tensor(raw))
+    return store(path,raw)
+
+
+def gallery_digests(case,truth,payload,outputs):
+    # Independently render the same images the existing A173 gallery will write.
+    from modules.dataset_loader import tensor_to_image
+    hashes = {}
+    if case['representative']:
+        for name,x in dict(GT=truth,OBS=payload['y'],**outputs).items():
+            buf = io.BytesIO()
+            tensor_to_image(x.squeeze(0),denormalize=True).save(buf,format='PNG')
+            hashes['representative/'+case['key']+'_'+name+'.png'] = sha256(buf.getvalue()).hexdigest()
+    return hashes
+
+
 def sample(case, model, truth, kernel, folder, prepared, parent, force_cold=None):
     payload, meta, seal = prepared
     require(identity(meta) == seal and old.TENSOR(truth)['sha256'] == meta['truth_sha256'],
             'Measurement or input changed after qualification')
     old.check_measurement(case, payload, meta)
     meta = deepcopy(meta)
-    torch.save(payload, folder/'observation.pt')
+    artifacts = {'observation.pt':checked_tensor(folder/'observation.pt',payload)}
     adapter = Fork(case, meta)
     y = payload['y'].to(model.device)
     size = truth.size(-1)
@@ -124,8 +164,8 @@ def sample(case, model, truth, kernel, folder, prepared, parent, force_cold=None
     path = folder/'prefix.pt'
     if warm:
         prefix, prefix_row = warm['prefix'], warm['row']['prefix']
-        path.write_bytes(warm['raw'])
-        require(digest(path) == source['prefix_sha256'], 'Local copy of verified prefix changed')
+        artifacts['prefix.pt'] = store(path,warm['raw'])
+        require(artifacts['prefix.pt']==source['prefix_sha256'], 'Verified prefix changed')
         # A173 starts the suffix clock with moments already on the sampling
         # device. Keep the uncapturable Adam step counters on CPU.
         for state in prefix['optimizer']['state'].values():
@@ -137,19 +177,23 @@ def sample(case, model, truth, kernel, folder, prepared, parent, force_cold=None
         reuse.check_entry(prefix, adapter.sampler, grid, expected)
         prefix_row = dict(counts=count, seconds=seconds)
         journal['prefix_seconds'] = seconds
-        torch.save(prefix, path)
+        artifacts['prefix.pt'] = checked_tensor(path,prefix)
     entry = prefix['entry']
     meta['streams'] = old.independent(entry['initial'], payload['standard_noise'])
-    pair = dict(**expected, prefix_artifact=digest(path), suffix_rng_by_arm={},
+    pair = dict(**expected, prefix_artifact=artifacts['prefix.pt'], suffix_rng_by_arm={},
                 adam_verified=True, first_gram_by_arm={}, arm_order=case['arms'])
     journal.update(pairing=pair, prefix_losses=prefix['losses'])
     adapter.references = warm['grams'] if warm else []
     arms, outputs, first = {}, {}, {}
     for name in case['arms']:
+        trace_file = name+'_trace.json'
         if warm and name in warm.get('controls', {}):
             output_bytes, x = warm['controls'][name]
-            (folder/(name+'.pt')).write_bytes(output_bytes)
+            artifacts[name+'.pt'] = store(folder/(name+'.pt'),output_bytes)
+            require(artifacts[name+'.pt']==source['outputs'][name], 'Verified control changed')
             trace = warm['traces'][name]
+            artifacts[trace_file] = store(folder/trace_file,warm['raw_traces'][name])
+            require(artifacts[trace_file]==warm['row']['artifacts'][trace_file], 'Verified trace changed')
             arms[name] = deepcopy(warm['row']['arms'][name])
             pair['suffix_rng_by_arm'][name] = warm['row']['pairing']['suffix_rng_by_arm'][name]
         else:
@@ -186,10 +230,11 @@ def sample(case, model, truth, kernel, folder, prepared, parent, force_cold=None
                 seconds=prefix_row['seconds']+seconds, evaluation_seconds=metric_seconds,
                 observation_mse=detail['loss'], original_module_counts=detail['module_counts'])
             journal['arms'][name] = arms[name]
-            torch.save(x, folder/(name+'.pt'))
+            require(x.shape==truth.shape and x.dtype==torch.float32,'Invalid final image')
+            artifacts[name+'.pt'] = checked_tensor(folder/(name+'.pt'),x)
+            artifacts[trace_file] = save(folder/trace_file,trace)
         first[name] = adapter.first_gram(trace[0])
         outputs[name] = x
-        save(folder/(name+'_trace.json'), trace)
         save(record, journal)
     pair['first_gram_by_arm'] = {name:reuse.match(first['B'], first[name], n) for name in ('K0','K1')}
     pair['p0_first_gram'] = adapter.grams
@@ -210,11 +255,12 @@ def sample(case, model, truth, kernel, folder, prepared, parent, force_cold=None
             terminal = diag.terminal(cpu, case['task'], truth, payload, outputs)
         audit = dict(directions=directions, terminal=terminal, direction_counts=count,
                      terminal_counts=offline, seconds=monotonic()-started)
+    artifacts.update(gallery_digests(case,truth,payload,outputs))
     old.parent.gallery(folder, case, None, truth, payload, outputs)
     journal.update(phase='complete', status='complete', audit=audit)
-    save(record, journal)
+    artifacts['run.json'] = save(record, journal)
     return dict(status='complete', observation=meta, prefix=prefix_row, mad=None, pairing=pair,
-                source=source, arms=arms, audit=audit)
+                source=source, arms=arms, audit=audit,artifacts=artifacts)
 
 
 class Production(old.Production):
@@ -225,8 +271,24 @@ class Production(old.Production):
 
     def qualify(self, cases):
         from modules.diffusion_model import _precompute_diffusion_params
+        from utils.a173.records import read
         binding = self.preflight(None)
-        cfg = super().qualify(cases)
+        # A173 writes capacity and admission before it has finished qualifying.
+        # Stage them on the same filesystem. Only copy validated pointers so
+        # capacity continues to count just the pending cases.
+        root = self.root
+        with TemporaryDirectory(dir=root.parent.parent,prefix='.a174-admit-') as temporary:
+            stage = Path(temporary)
+            for pointer in (root/'cases').glob('*/completed.json'):
+                copy = stage/pointer.relative_to(root)
+                copy.parent.mkdir(parents=True)
+                copy.write_bytes(pointer.read_bytes())
+            try:
+                self.root = stage
+                cfg = super().qualify(cases)
+            finally:
+                self.root = root
+            self.admission = {name:read(stage/name) for name in ('capacity.json','admission.json')}
         require(self.uuid == cfg['device']['uuid'] == binding['uuid'], 'GPU changed during admission')
         cfg['device_binding'] = binding
         require(old.parent.delivery.git('merge-base', BASE, self.pin) == BASE, 'Missing A173 ancestor')
@@ -269,7 +331,8 @@ class Production(old.Production):
                                      self.parent, self.cold_reason)
                 finally:
                     save(folder/'load.json', samples)
-            save(folder/'load.json', [dict(s,gpu_uuid=self.uuid) for s in samples])
+            result['artifacts']['load.json'] = save(folder/'load.json',
+                                                    [dict(s,gpu_uuid=self.uuid) for s in samples])
             result.update(timing_status=monitor.timing_status(samples), model_load_seconds=load_seconds,
                 case_peak_bytes=dict(allocated=torch.cuda.max_memory_allocated(),
                                      reserved=torch.cuda.max_memory_reserved()))

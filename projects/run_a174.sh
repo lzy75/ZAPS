@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A174 v2. Read from the exact reviewed release in ~/ZAPS.
+# A174 v3. Read from the exact reviewed release in ~/ZAPS.
 set -euo pipefail
 pin=${1:?immutable release pin required}
 [[ $pin =~ ^[0-9a-f]{40}$ ]] || exit 64

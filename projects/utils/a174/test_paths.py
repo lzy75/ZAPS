@@ -1,6 +1,7 @@
 """Executable CPU rehearsal: real A173 sealed attempts, A174 dispatch, simulated assets only."""
 from contextlib import redirect_stdout, redirect_stderr
 from copy import deepcopy
+from hashlib import sha256
 import io
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -104,11 +105,15 @@ class Fixture(Synthetic):
                         return source, warm
                     self.parent.select = changed
                 row = sampling.attempt(c,self.net,self.x,None,folder,self.prepared,self.parent,self.cold_reason)
-            save(folder/'load.json',SAMPLE)
+            sha = guard.save(folder/'load.json',SAMPLE)
+            if not self.is_parent:
+                row['artifacts']['load.json'] = sha
             row.update(timing_status=CLEAR)
             return row
         row = self.fake(c,folder)
-        save(folder/'load.json',SAMPLE)
+        row['artifacts'] = {name:sha256(b'fixture data').hexdigest() for name in records.artifacts(c)}
+        row['artifacts']['run.json'] = guard.save(folder/'run.json',{'status':'complete'})
+        row['artifacts']['load.json'] = guard.save(folder/'load.json',SAMPLE)
         row.update(source=dict(path='cold',reason='fixture',clock_ok=True),audit={},timing_status=CLEAR)
         if diagnostics.probe(c):
             row['audit'] = dict(terminal={'K0':{},'K1':{}},directions=[dict(t=t) for t in diagnostics.PROBES])
@@ -180,6 +185,8 @@ class Paths(TestCase):
         row, result = self.result()
         self.assertEqual(row['source']['path'],'controls',row['source'])
         self.assertEqual(row['source']['attempt'],self.directory.name)
+        for name in ('K0.pt','K1.pt','prefix.pt','K0_trace.json','K1_trace.json'):
+            self.assertEqual(row['artifacts'][name],self.record['artifacts'][name])
         self.assertEqual(row['arms']['K1']['seconds'],self.record['arms']['K1']['seconds'])
         self.assertEqual(result['actual']['actual_F'],19*360+30)
         self.assertEqual(result['actual']['optimizer_B'],19*12+1)
@@ -196,6 +203,77 @@ class Paths(TestCase):
         self.damage(self.args.root/'publish/SUMMARY.txt',b'damaged')
         with self.assertRaisesRegex(ValueError,'Corrupt'):
             self.drive()
+
+    def test_before_first_digest_damage_cannot_commit(self):
+        real = old.parent.gallery
+        for route,file,limit in [('controls','B.pt',0),('prefix','B.pt',2),
+                                 ('prefix','B_trace.json',2),('cold','B.pt',2)]:
+            def truncate(folder,c,*args):
+                real(folder,c,*args)
+                path = folder/file
+                raw = path.read_bytes()
+                path.write_bytes(raw[:len(raw)//limit if limit else 0])
+            original = reuse.Parent.select
+            def select(parent,*args):
+                if route=='prefix':
+                    parent.prior.pop('device_binding',None)
+                elif route=='cold':
+                    parent.error = 'missing prefix'
+                return original(parent,*args)
+            with self.subTest(route=route,file=file), patch.object(old.parent,'gallery',truncate), \
+                 patch.object(reuse.Parent,'select',select),patch.object(cli.approval,'verify'), \
+                 patch.object(cli,'Production',return_value=self.engine),patch.object(cli,'publish') as send, \
+                 redirect_stdout(self.output),self.assertRaisesRegex(ValueError,'Artifact drift'):
+                cli.dispatch(self.args)
+            send.assert_not_called()
+            self.assertNotIn('A174 complete',self.output.getvalue())
+            self.assertEqual(read(self.args.root/'status.json')['status'],'failed')
+            self.assertFalse((self.args.root/'publish').exists())
+            path = self.args.root/'cases'/self.engine.key
+            self.assertFalse((path/'completed.json').exists())
+        costs = [read(f)['cost']['counts']['forwards'] for f in path.glob('*/failure.json')]
+        self.assertEqual(sorted(costs),[30,90,90,360])
+
+    def test_motion_clock_requires_real_prefix_timing(self):
+        case = matrix()[10]
+        kernel = original_motion_kernel(0)
+        c = self.engine
+        prep = prepared(case,c.x,kernel)
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp).resolve()
+            p0case = next(x for x in plan.matrix('P0') if x['key']==case['key'])
+            before = old.sample(p0case,c.net,None,c.x,kernel,None,folder,prepared=deepcopy(prep))
+            save(folder/'load.json',SAMPLE)
+            before.update(case=p0case,timing_status=CLEAR,artifacts={
+                          k:plan.digest(folder/k) for k in records.artifacts(p0case)},
+                          attempt='attempt-motion')
+            c.qualify(matrix())
+            parent = c.parent
+            payload,meta,_ = prep
+            data = dict(row=before,folder=folder,prefix=reuse.tensor((folder/'prefix.pt').read_bytes()),
+                        traces={a:read(folder/(a+'_trace.json')) for a in ('K0','K1')})
+            args = (case,payload,meta,reuse.streams(case,'cpu',c.x.shape),sampling.Fork(case,meta))
+            with patch.object(parent,'_prefix',return_value=data):
+                source,_ = parent.select(*args)
+                self.assertEqual(source['path'],'controls',source)
+                (folder/'K0.pt').unlink()
+                source,_ = parent.select(*args)
+                self.assertEqual(source['path'],'prefix',source)
+                self.assertTrue(source['clock_ok'])
+                parent.prior.pop('device_binding')
+                source,warm = parent.select(*args)
+                self.assertIsNone(warm)
+                self.assertEqual(source['path'],'cold')
+                self.assertTrue(source['clock_ok'])
+                self.assertFalse(source['previous_clock_ok'])
+                with TemporaryDirectory() as new:
+                    current = Path(new).resolve()
+                    row = sampling.attempt(case,c.net,c.x,kernel,current,prep,parent)
+                    self.assertEqual(row['source']['path'],'cold')
+                    self.assertEqual(sum(item['forwards'] for item in
+                                         read(current/'run.json')['counts'].values()),360)
+                    self.assertTrue(torch.equal(reuse.tensor((folder/'K1.pt').read_bytes()),
+                                                reuse.tensor((current/'K1.pt').read_bytes())))
 
     def test_missing_output_replays_controls(self):
         self.damage(self.directory/'K0.pt')

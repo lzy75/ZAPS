@@ -37,23 +37,32 @@ class Shell(TestCase):
         self.git('-C', self.server,'add','.')
         self.git('-C', self.server,'commit','-qm','release')
         self.pin = self.git('-C',self.server,'rev-parse','HEAD')
-        self.env.update(TEST_PIN=self.pin,GIT_CONFIG_COUNT='1',
-            GIT_CONFIG_KEY_0='url.'+self.server.as_uri()+'.insteadOf',
-            GIT_CONFIG_VALUE_0='https://github.com/lzy75/ZAPS')
+        self.env.update(TEST_PIN=self.pin,FAKE_SERVER=self.server.as_uri())
         self.draft = (Path(__file__).with_name('terminal_v1.draft')).read_text().replace(
             'RELEASE_SHA_40_HEX_REQUIRED',self.pin)
         legacy.executable(self.home/'flock','[[ "$*" == "-n 9" ]]')
+        legacy.executable(self.home/'curl',r"""
+[[ $# == 6 && $1 == -q && $2 == -fx && -z $3 && $4 == -m90 && $5 == --http1.1 ]]
+[[ $6 == "https://raw.githubusercontent.com/lzy75/ZAPS/$TEST_PIN/a174.sh" ]]
+echo raw >> "$HOME/raw"
+git -C "$HOME/fake server" show "$TEST_PIN:a174.sh"
+if [[ -n ${ALTER_RAW:-} ]]; then echo 'exit 33'; fi
+""")
         legacy.executable(self.home/'timeout',r"""
 url=https://github.com/lzy75/ZAPS
-[[ $1 == 2m && "$*" == *"http.$url.version=HTTP/1.1"* && "$*" == *"http.$url.proxy="* ]]
-[[ "$*" == *"--no-write-fetch-head"* ]]
-[[ $(git "$3" "$4" "$5" "$6" config --get-urlmatch http.proxy "$url") == "" ]]
-[[ $(git "$3" "$4" "$5" "$6" config --get-urlmatch http.version "$url") == HTTP/1.1 ]]
+[[ $1 == 2m && $2 == git && $GIT_ALLOW_PROTOCOL == https && $GIT_TERMINAL_PROMPT == 0 ]]
+[[ $# == 15 && "${11}" == fetch && "${12}" == --no-write-fetch-head && "${13}" == --no-tags ]]
+[[ "${14}" == "$url" && "${15}" == "$TEST_PIN" ]]
+[[ $(git "${@:3:8}" ls-remote --get-url "$url") == "$url" ]]
+[[ $(git "${@:3:8}" config --get-urlmatch http.proxy "$url") == "" ]]
+[[ $(git "${@:3:8}" config --get-urlmatch http.version "$url") == HTTP/1.1 ]]
+[[ $(git "${@:3:8}" config --get-urlmatch http.followRedirects "$url") == false ]]
 echo fetch >> "$HOME/fetches"
-shift
-exec "$@"
+export GIT_ALLOW_PROTOCOL=file
+exec git "${@:3:11}" "$FAKE_SERVER" "$TEST_PIN"
 """)
         if sys.platform=='darwin':
+            legacy.executable(self.home/'sha1sum','LC_ALL=C exec shasum -a 1')
             legacy.executable(self.home/'realpath',r"""[[ $1 == -m && $2 == -- ]]; echo "$3" """)
         legacy.executable(self.home/'fake-python',r"""
 [[ $1 == -u && $2 == -m && $3 == utils.a174 && $5 == "$TEST_PIN" && $9 == "$CUDA_VISIBLE_DEVICES" ]]
@@ -83,6 +92,7 @@ exit "${SAMPLE_EXIT:-0}"
         self.git('-C',self.repo,'remote','add','origin','file:///offline')
         self.git('-C',self.repo,'config','http.https://github.com/.proxy','http://blocked.invalid')
         self.git('-C',self.repo,'config','http.https://github.com/.version','HTTP/2')
+        self.git('-C',self.repo,'config','http.https://github.com/.followRedirects','true')
         (self.repo/'old').write_text('local change')
         (self.repo/'untracked').write_text('untracked')
         fetch = self.repo/'.git/FETCH_HEAD'
@@ -100,11 +110,25 @@ exit "${SAMPLE_EXIT:-0}"
         self.assertEqual(self.launch(A174_GPU='3').returncode,0)
         self.assertEqual(self.calls.read_text(),'1\n1\n3\n')
         self.assertEqual((self.home/'fetches').read_text(),'fetch\n')
+        self.assertEqual((self.home/'raw').read_text(),'raw\n')
         self.assertFalse((self.home/'.gitconfig').exists())
         self.assertEqual(self.git('-C',self.repo,'status','--porcelain'),before)
         self.assertEqual(self.git('-C',self.repo,'rev-parse','HEAD'),head)
         self.assertEqual(self.git('-C',self.repo,'remote','get-url','origin'),'file:///offline')
         self.assertEqual(fetch.read_bytes(),b'previous fetch\n')
+
+    def test_untrusted_bootstrap_and_rewritten_source_stop_before_transport(self):
+        self.assertNotEqual(self.launch(ALTER_RAW='1').returncode,0)
+        self.assertFalse((self.home/'fetches').exists())
+        self.git('-C',self.repo,'config','url.https://mirror.invalid/readonly.insteadOf',
+                 'https://github.com/lzy75/ZAPS')
+        result = self.launch(HTTPS_PROXY='http://blocked.invalid')
+        self.assertEqual(result.returncode,65,result.stderr)
+        self.assertIn('refused rewritten source',result.stderr)
+        self.assertFalse((self.home/'fetches').exists())
+        self.assertFalse(self.calls.exists())
+        self.assertFalse((self.home/'runs').exists())
+        self.assertFalse((self.repo/'.git/FETCH_HEAD').exists())
 
     def test_invalid_resume_cannot_write_or_create_checkout(self):
         from .test_review import snapshot

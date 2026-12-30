@@ -1,4 +1,4 @@
-(set -eo pipefail;cd ~/ZAPS;u=https://github.com/lzy75/ZAPS
-p=RELEASE_SHA_40_HEX_REQUIRED;git cat-file -e $p||
-timeout 2m git -c http.$u.proxy= -c http.$u.version=HTTP/1.1 \
-fetch --no-write-fetch-head $u $p;git show $p:a174.sh|bash -s $p)
+(set -e;cd ~/ZAPS;p=RELEASE_SHA_40_HEX_REQUIRED;a=$(
+git show $p:a174.sh 2>&-||curl -q -fx '' -m90 --http1.1 https://\
+raw.githubusercontent.com/lzy75/ZAPS/$p/a174.sh);sha1sum<<<"$a"|
+grep f08a08898ac8220515ad994b70ca4fa82b31532f&&bash -s $p<<<"$a")

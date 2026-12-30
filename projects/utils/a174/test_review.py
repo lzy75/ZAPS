@@ -1,4 +1,4 @@
-"""Regressions for independent_review_v1 R1–R4. All nonlocal actions are doubles."""
+"""Regressions for independent_review_v1/v2. All nonlocal actions are doubles."""
 from contextlib import redirect_stdout
 from hashlib import sha256
 import io
@@ -73,6 +73,97 @@ class Evidence(TestCase):
         self.dispatch(True)
         self.assertEqual(snapshot(self.root),before)
         self.assertEqual(len(self.engine.calls),20)
+
+    def test_corrupt_stage_never_becomes_sealed(self):
+        real = run.digest
+        def truncate(path):
+            if path.name=='SUMMARY.txt' and path.parent.name.startswith('assembly-'):
+                path.write_text('short')
+            return real(path)
+        with patch.object(run,'digest',truncate):
+            self.dispatch(True)
+        self.assertEqual(cli.read(self.state)['status'],'failed')
+        self.assertFalse(self.pub.exists())
+        self.assertEqual(len(self.engine.calls),20)
+        self.dispatch()
+        self.assertEqual(len(self.engine.calls),20)
+
+    def interrupted(self, index):
+        self.engine.stop = matrix()[index]['key']
+        with self.assertRaisesRegex(RuntimeError,'interrupted'):
+            self.dispatch()
+        self.engine.stop = None
+        self.engine.calls.clear()
+
+    def blocked(self):
+        before = snapshot(self.root)
+        self.dispatch(True)
+        self.assertEqual(snapshot(self.root),before)
+        self.assertFalse(self.engine.calls)
+
+    def test_read_only_resume_admission_and_cursor(self):
+        self.interrupted(2)
+        marker = self.directory/'completed.json'
+        failure = next((self.root/'cases'/matrix()[2]['key']).glob('attempt-*/failure.json'))
+        cfg = self.root/'resolved_config.json'
+        for p,change in ((marker,None),(failure,b'{'),(self.state,dict(status='unknown')),
+                         (self.state,dict(completed=3)),(cfg,dict(precision='wrong')),
+                         (cfg,dict(code={'commit':'b'*40})),(cfg,dict(card_sha256='c'*64))):
+            original_bytes = p.read_bytes()
+            if change is None:
+                p.unlink()
+            elif isinstance(change,bytes):
+                p.write_bytes(change)
+            else:
+                guard.save(p,dict(cli.read(p),**change))
+            with patch.object(self.engine,'qualify') as qualify:
+                self.blocked()
+                qualify.assert_not_called()
+            p.write_bytes(original_bytes)
+        # A crash can occur after publishing a pointer or before writing failure.json.
+        guard.save(self.state,dict(cli.read(self.state),status='running',completed=1,active=matrix()[1]['key']))
+        failure.unlink()
+        self.blocked()  # impossible to have started the third case behind this cursor
+        guard.save(self.state,dict(cli.read(self.state),completed=2,active=matrix()[2]['key']))
+        self.dispatch()
+        self.assertEqual(self.engine.calls,[c['key'] for c in matrix()[2:]])
+        self.assertEqual(cli.read(self.pub/'statistics.json')['costs']['interrupted'],1)
+
+    def test_pointer_one_ahead_is_already_committed(self):
+        self.interrupted(1)
+        second = self.root/'cases'/matrix()[1]['key']
+        second.rename(self.root/'interruption-fixture')
+        guard.save(self.state,dict(cli.read(self.state),status='running',completed=0,active=matrix()[0]['key']))
+        self.dispatch()
+        self.assertEqual(self.engine.calls,[c['key'] for c in matrix()[1:]])
+
+    def test_dynamic_admission_and_measurement_drift_preserve_old_bytes(self):
+        self.interrupted(0)
+        cfg = self.root/'resolved_config.json'
+        for key in ('precision','card_sha256','code'):
+            saved = cfg.read_bytes()
+            guard.save(cfg,dict(cli.read(cfg),**{key:{'commit':'a'*40} if key=='code' else 'changed'}))
+            with patch.object(self.engine,'preflight') as check:
+                self.blocked()
+                check.assert_not_called()
+            cfg.write_bytes(saved)
+        for name in ('admission.json','capacity.json'):
+            guard.save(self.root/name,{'old':True})
+        self.engine.admission = {'admission.json':{},'capacity.json':{}}
+        with patch.object(self.engine,'prepare',return_value={}):
+            self.blocked()
+        self.engine = sampling.Production(self.root,original.PIN,'cpu')
+        def stage(engine,cases):
+            self.assertNotEqual(engine.root,self.root)
+            guard.save(engine.root/'admission.json',{})
+            guard.save(engine.root/'capacity.json',{})
+            raise ValueError('mock unavailable asset')
+        with patch.object(device,'bind',return_value=cli.read(cfg)['device_binding']), \
+             patch.object(sampling.old.Production,'qualify',stage),patch.object(sampling,'attempt') as sample:
+            self.engine.calls = []
+            self.blocked()
+            sample.assert_not_called()
+            self.assertEqual(self.engine.root,self.root)
 
     def test_sealed_and_complete_reread_all_artifacts_without_sampling(self):
         self.dispatch()

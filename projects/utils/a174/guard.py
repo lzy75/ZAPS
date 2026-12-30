@@ -2,6 +2,7 @@
 import fcntl
 from hashlib import sha256
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -40,16 +41,22 @@ def inspect_tree(root):
 
 
 def save(path, data):
+    raw = (json.dumps(data,allow_nan=False,sort_keys=True,ensure_ascii=False,indent=2)+'\n').encode()
+    return store(path,raw)
+
+
+def store(path, raw):
     """Only replace a regular file inside an existing, checked directory."""
+    expected = sha256(raw).hexdigest()
     directory(path.parent)
     if os.path.lexists(path):
         regular(path)
     fd, temporary = tempfile.mkstemp(prefix='.'+path.name+'-', dir=path.parent)
     try:
-        with os.fdopen(fd, 'w') as f:
-            json.dump(data, f, allow_nan=False, sort_keys=True, ensure_ascii=False, indent=2)
-            f.write('\n')
+        with os.fdopen(fd, 'wb') as f:
+            require(f.write(raw)==len(raw), 'Short write')
         os.replace(temporary, path)
+        return expected
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -72,6 +79,61 @@ def check(root, expected):
     marker = root/'identity.json'
     regular(marker)
     require(json.loads(marker.read_bytes()) == expected, 'Resume identity mismatch')
+
+
+def checkpoint(root):
+    """Read the interrupted batch without touching its status, logs or admission files."""
+    def read(path):
+        return json.loads(path.read_bytes())
+    state, cfg, cases = root/'status.json', root/'resolved_config.json', root/'cases'
+    if not state.exists():
+        require(not cases.exists(), 'Missing checkpoint')
+    if not cfg.exists():
+        require(not state.exists() and not cases.exists(), 'Missing resume config')
+        return None
+    owner, prior = read(root/'identity.json'),read(cfg)
+    require(prior['code']['commit']==owner['pin'] and prior['card_sha256']==owner['card_sha256'] and
+            prior['device_binding']['requested']==owner['gpu'] and prior['precision']=='LEGACY_IEEE',
+            'Checkpoint identity drift')
+    if not state.exists():
+        return prior
+    status = read(state)
+    require(status.get('status') in ('running','failed'), 'Not a resumable checkpoint')
+    protocol = sha256(json.dumps(prior,allow_nan=False,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+    require(status.get('protocol')==protocol, 'Checkpoint protocol drift')
+    panel = {c['key']:c for c in prior['cases']}
+    keys, done = list(panel),status.get('completed')
+    require(type(done) is int and 0<=done<=len(keys) and
+            status.get('active')==(keys[done] if done<len(keys) else 'seal'), 'Invalid recovery cursor')
+    marked = [k for k in keys if (cases/k/'completed.json').exists()]
+    # A crash can land after committing this one pointer but before advancing status.
+    require(marked==keys[:len(marked)] and len(marked) in (done,done+1),
+            'Interrupted success prefix is not contiguous')
+    if cases.exists():
+        require(all(p.name in keys[:done+1] and p.is_dir() for p in cases.iterdir()),
+                'Unexpected case directory')
+    for key in marked:
+        path = cases/key
+        marker = read(path/'completed.json')
+        require(re.fullmatch('attempt-[A-Za-z0-9_-]+',marker['attempt']), 'Invalid attempt path')
+        attempt = path/marker['attempt']
+        require(not (attempt/'failure.json').exists() and
+                sha256((attempt/'paired.json').read_bytes()).hexdigest()==marker['sha256'],
+                'Invalid successful attempt')
+    for folder in cases.glob('*/attempt-*'):
+        failure = folder/'failure.json'
+        if not failure.exists():
+            if (folder/'run.json').exists():
+                read(folder/'run.json')
+            continue
+        record = read(failure)
+        cost = record['cost']
+        require(record['case']==panel[folder.parent.name] and record['error'] and
+                cost['lower_bound'] is True and isinstance(cost['counts'],dict) and
+                all(math.isfinite(cost[k]) and cost[k]>=0 for k in
+                    ('closed_sampling_seconds','closed_evaluation_seconds','elapsed_seconds')) and
+                all(type(n) is int and n>=0 for n in cost['counts'].values()), 'Invalid failure ledger')
+    return prior
 
 
 def lock(root):
@@ -104,6 +166,8 @@ def bootstrap(folder, pin, gpu, mode):
                 require(path.name in ('checkout',root.name), 'Unexpected run entry')
                 directory(path)
         check(root,expected)
+        if not (root/'publish').exists():
+            checkpoint(root)
 
 
 if __name__ == '__main__':

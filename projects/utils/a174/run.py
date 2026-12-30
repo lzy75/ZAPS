@@ -1,10 +1,10 @@
 """Case transactions use A173's attempt/marker format and local immutable export."""
 import csv
+from collections import Counter
 import io
 import json
 import re
 from pathlib import Path
-import shutil
 import tempfile
 from time import monotonic
 
@@ -27,15 +27,22 @@ def completed(root, case, config, expected=None):
     require(isinstance(pointer,dict) and set(pointer)=={'attempt','sha256'} and
             re.fullmatch('attempt-[A-Za-z0-9_-]+',pointer['attempt']), 'Invalid attempt')
     folder = path/pointer['attempt']
+    return read_attempt(folder,case,config,pointer['sha256'],expected)
+
+
+def read_attempt(folder,case,config,sha,expected=None):
     guard.inspect_tree(folder)
     paired = folder/'paired.json'
-    require(pointer['sha256']==digest(paired), 'Damaged paired record')
+    require(sha==digest(paired), 'Damaged paired record')
     row = read(paired)
     records.validate(row,case,identity(config))
     require(row['attempt']==folder.name and (expected is None or expected==row),
             'Successful attempt or record changed')
     require(row['artifacts']=={k:digest(folder/k) for k in records.artifacts(case)},
             'Artifact drift: '+case['key'])
+    require(row['artifacts']['prefix.pt']==row['pairing']['prefix_artifact'] and
+            identity({k:v for k,v in row['observation'].items() if k!='streams'})==
+            config['measurements'][case['key']], 'Prefix or observation drift')
     samples = read(folder/'load.json')
     require(proven(config) and isinstance(samples,list) and all(s['gpu_uuid']==config['device_binding']['uuid']
             for s in samples) and timing_status(samples)==row['timing_status'], 'Clock evidence drift')
@@ -61,17 +68,32 @@ def new_case(root, case, config, production):
     require(not marker.exists(), 'Already completed')
     folder = Path(tempfile.mkdtemp(prefix='attempt-',dir=path))
     start = monotonic()
+    row = None
     try:
         row = production(case,folder)
         row.update(case_wall_seconds=monotonic()-start,case=case,protocol=identity(config),
                    attempt=folder.name)
         records.validate(row,case,row['protocol'])
         guard.inspect_tree(folder)
-        row['artifacts'] = {k:digest(folder/k) for k in records.artifacts(case)}
-        save(folder/'paired.json',row)
-        save(marker,dict(attempt=folder.name,sha256=digest(folder/'paired.json')))
+        sha = save(folder/'paired.json',row)
+        # Only the writer defines the expected bytes. Never bless what happens
+        # to be on disk after the sampler returns.
+        read_attempt(folder,case,config,sha)
+        save(marker,dict(attempt=folder.name,sha256=sha))
     except BaseException as exc:
         cost = accounting.snapshot(folder)
+        if row and not cost['counts']:
+            # A damaged final journal must not erase known, paid sampler work.
+            route = row['source']['path']
+            phases = [v for k,v in row['arms'].items() if route!='controls' or k=='B']
+            if route=='cold':
+                phases.append(row['prefix'])
+            counts = Counter()
+            for item in phases:
+                accounting.add_counts(counts,item['counts'])
+            cost.update(counts=dict(counts),closed_sampling_seconds=sum(
+                v.get('suffix_seconds',v['seconds']) for v in phases),
+                closed_evaluation_seconds=sum(v.get('evaluation_seconds',0.) for v in phases))
         cost.update(elapsed_seconds=monotonic()-start, lower_bound=True)
         save(folder/'failure.json',dict(case=case,error=repr(exc),cost=cost))
         raise
@@ -97,31 +119,34 @@ def export(root, rows, config, elapsed):
                      'parent_pin','metrics','history_sha256','strategy','alpha_clock','controllers','device_binding',
                      'kernel','checkpoints','model_library','blur_policy_sha256') if k in config})
     stage = Path(tempfile.mkdtemp(prefix='assembly-', dir=root))
-    save(stage/'resolved_config.json', config)
-    save(stage/'records.json', {r['case']['key']:r for r in rows})
-    save(stage/'statistics.json', result)
-    (stage/'SUMMARY.txt').write_text(report.summary(read(stage/'statistics.json')))
-    (stage/'paired_per_image.csv').write_bytes(table(rows))
-    shutil.copyfile(CARD, stage/'card.md')
+    # Render from the canonical JSON order without trusting a disk read.
+    result = json.loads(json.dumps(result,allow_nan=False,sort_keys=True))
+    manifest = {
+        'resolved_config.json':save(stage/'resolved_config.json', config),
+        'records.json':save(stage/'records.json', {r['case']['key']:r for r in rows}),
+        'statistics.json':save(stage/'statistics.json', result),
+        'SUMMARY.txt':guard.store(stage/'SUMMARY.txt',report.summary(result).encode()),
+        'paired_per_image.csv':guard.store(stage/'paired_per_image.csv',table(rows)),
+        'card.md':guard.store(stage/'card.md',CARD.read_bytes())}
     (stage/'representative').mkdir()
     for row in rows:
         for name in records.pngs(row['case']):
             src = root/'cases'/row['case']['key']/row['attempt']/name
-            shutil.copyfile(src, stage/name)
-            require(digest(stage/name) == row['artifacts'][name], 'Representative image drift')
-    save(stage/'manifest.json', {p.relative_to(stage).as_posix():digest(p)
-                                  for p in stage.rglob('*') if p.is_file()})
-    state = dict(status='sealed', protocol=identity(config), manifest=digest(stage/'manifest.json'))
-    evidence(root,config,rows)
+            manifest[name] = guard.store(stage/name,src.read_bytes())
+            require(manifest[name]==row['artifacts'][name], 'Representative image drift')
+    state = dict(status='sealed', protocol=identity(config), manifest=save(stage/'manifest.json',manifest))
+    verify_publication(root,result['pin'],stage,state)
     save(root/'status.json', state)
     stage.rename(root/'publish')
     save(root/'status.json', dict(state, status='complete'))
 
 
 def verified(root, pin):
+    return verify_publication(root,pin,root/'publish',read(root/'status.json'))
+
+
+def verify_publication(root,pin,pub,state):
     guard.inspect_tree(root)
-    pub = root/'publish'
-    state = read(root/'status.json')
     require(not pub.is_symlink() and state['status'] in ('complete','sealed') and
             state['manifest'] == digest(pub/'manifest.json'), 'Unsealed run')
     manifest = read(pub/'manifest.json')
@@ -129,7 +154,9 @@ def verified(root, pin):
     expected = {'paired_per_image.csv','statistics.json','SUMMARY.txt',
                 'records.json','resolved_config.json','card.md'}
     expected.update(name for case in cases for name in records.pngs(case))
-    require(set(manifest) == expected, 'Unexpected manifest')
+    require(set(manifest)==expected and
+            {p.relative_to(pub).as_posix() for p in pub.rglob('*')}==
+            expected|{'manifest.json','representative'}, 'Unexpected manifest')
     for name, sha in manifest.items():
         file = pub/name
         require(file.is_file() and not file.is_symlink() and not file.parent.is_symlink() and
@@ -156,48 +183,51 @@ def execute(root, production):
     cases, rows = matrix(), []
     require(not (root/'publish').exists(), 'Sealed run cannot be modified')
     guard.inspect_tree(root)
-    prior = read(cfg) if cfg.exists() else None
+    prior = guard.checkpoint(root)
     ready = {}
-    for c in cases:
-        if (root/'cases'/c['key']/'completed.json').exists():
-            require(prior is not None, 'Missing resume config')
-            ready[c['key']] = completed(root,c,prior)
-    production.preflight(prior)
-    active = 'admission'
-    try:
-        save(state, dict(status='qualifying'))
-        # Canonical JSON types are also the comparison domain on resume.
-        config = json.loads(json.dumps(production.qualify(cases), allow_nan=False))
-        if prior:
-            config['measurements'] = prior['measurements']
-            require(config==prior, 'Attempt protocol drift')
-        active = 'measurement qualification'
-        config['measurements'] = production.prepare(cases, config, None, ready)
-        require(prior is None or config==prior, 'Measurement protocol changed')
-        if prior is None:
-            save(cfg, config)
+    if prior is not None:
+        require(prior['cases']==cases and proven(prior), 'Invalid prior panel or device')
         for c in cases:
+            if (root/'cases'/c['key']/'completed.json').exists():
+                ready[c['key']] = completed(root,c,prior)
+        rows = list(ready.values())
+        # Include interrupted attempts with no failure record in the same cost
+        # parser used at export. No work is launched on an unreadable ledger.
+        report.costs(root,rows)
+    production.preflight(prior)
+    config = json.loads(json.dumps(production.qualify(cases), allow_nan=False))
+    if prior is not None:
+        config['measurements'] = prior['measurements']
+        require(config==prior, 'Attempt protocol drift')
+    config['measurements'] = production.prepare(cases, config, None, ready)
+    require(prior is None or config==prior, 'Measurement protocol changed')
+    for name,data in getattr(production,'admission',{}).items():
+        save(root/name,data)
+    if prior is None:
+        save(cfg, config)
+    protocol = identity(config)
+    active = 'seal'
+    try:
+        for c in cases[len(rows):]:
             active = c['key']
-            save(state, dict(status='running', active=active, completed=len(rows)))
+            save(state,dict(status='running',active=active,completed=len(rows),protocol=protocol))
             production.cold_reason = None
-            if active in ready:
-                row = ready[active]
-            else:
-                try:
-                    row = new_case(root,c,config,production)
-                except reuse.RejectPrefix as exc:
-                    # Never silently retry a cold mismatch or an unrelated solver failure.
-                    if not getattr(exc, 'warm', False):
-                        raise
-                    production.cold_reason = str(exc)
-                    row = new_case(root,c,config,production)
+            try:
+                row = new_case(root,c,config,production)
+            except reuse.RejectPrefix as exc:
+                # Never silently retry a cold mismatch or an unrelated solver failure.
+                if not getattr(exc, 'warm', False):
+                    raise
+                production.cold_reason = str(exc)
+                row = new_case(root,c,config,production)
             rows.append(row)
-            print('A174',len(rows),'/',len(cases),active,row['source']['path'],
+            active = cases[len(rows)]['key'] if len(rows)<len(cases) else 'seal'
+            print('A174',len(rows),'/',len(cases),c['key'],row['source']['path'],
                   'wall_s=%.3f'%row['case_wall_seconds'],row['source']['reason'],flush=True)
         active = 'seal'
         export(root, rows, config, monotonic()-start)
     except BaseException as exc:
-        failure = dict(status='failed', completed=len(rows), active=active, error=repr(exc),
+        failure = dict(status='failed',completed=len(rows),active=active,protocol=protocol,error=repr(exc),
                        elapsed=monotonic()-start)
         if not (root/'publish').exists():
             save(state, failure)

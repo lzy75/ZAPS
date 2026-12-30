@@ -153,6 +153,11 @@ class Parent:
                         outputs={k:row['artifacts'][k+'.pt'] for k in controls})
         except DAMAGED as exc:
             info['reason'] = str(exc)
+        if case['task']=='motion_deblur' and not info['clock_ok']:
+            info.update(path='cold',clock_ok=True,previous_clock_ok=False,
+                        reason='Motion requires a comparable prefix clock, same-seed cold restart: '+
+                               info['reason'])
+            return info,None
         return info, data
 
     def _prefix(self, c, payload, meta, expected, adapter):
@@ -189,7 +194,7 @@ class Parent:
                 row['observation']['streams'], 'P0 random stream mismatch')
         sr = c['task'] == 'super_resolution'
         p0.validate_counts(row['prefix']['counts'], 270, 9, adapter.grid, sr)
-        traces = {}
+        traces,raw_traces = {},{}
         for name in ('K0','K1'):
             rng = pair['suffix_rng_by_arm'][name]
             require(rng['matched'] and rng['cpu'] == expected['final_cpu_rng'] and
@@ -197,13 +202,16 @@ class Parent:
             p0.validate_counts(row['arms'][name]['counts'], 30, 1, adapter.grid, sr)
             path = name+'_trace.json'
             try:
-                trace = json.loads(verified_bytes(folder, path, art[path]))
+                raw_trace = verified_bytes(folder,path,art[path])
+                trace = json.loads(raw_trace)
                 adapter.verify_suffix(name, trace, row['arms'][name]['counts'], meta)
                 traces[name] = trace
+                raw_traces[name] = raw_trace
             except DAMAGED:
                 continue
         require(traces, 'No verified P0 first Gram')
         grams = [adapter.first_gram(trace[0]) for trace in traces.values()]
         if len(grams) == 2:
             match(*grams, meta['effective_measurements'])
-        return dict(row=row, folder=folder, prefix=prefix, raw=raw, traces=traces, grams=grams)
+        return dict(row=row, folder=folder, prefix=prefix, raw=raw, traces=traces,
+                    raw_traces=raw_traces, grams=grams)
