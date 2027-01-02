@@ -1,15 +1,37 @@
 """Frozen within-image contrasts. Lower LPIPS is better."""
 from math import isfinite
 from utils.a173.plan import require
-from .trajectory import ARMS
+from .trajectory import ARMS, CUTS, FULL, SWAPS, paired
 
 TOL = 1e-5
 
 
-def effects(values, issues):
+def assess(terminal, ledger, history_issues):
+    """Recheck the current paired record at evaluation and export, independent of cache provenance."""
+    steps,forks = ledger['steps'],ledger['forks']
+    require(set(steps)==set(ledger['endpoints'])==set(ARMS) and set(forks)==set(SWAPS)
+            and ledger['measurement'] and ledger['y'] and ledger['standard_noise']
+            and ledger['gram']['status']=='passed' and all(len(steps[a])==30 for a in FULL),
+            'Incomplete current pairing')
+    paired(steps['00'],steps['11'])
+    for arm,(parent,n) in SWAPS.items():
+        cut = forks[arm]
+        require(len(steps[arm])==n and cut['parent']==parent and cut['paired_jumps']==n
+                and cut['same_entry'] and cut['t']==steps[arm][0]['t']==CUTS[n]
+                and cut['parent_x']==steps[parent][-n]['x'], 'Invalid current fork '+arm)
+        paired(steps[parent],steps[arm])
+    result = effects({a:q['lpips'] for a,q in terminal.items()})
+    defined = not result['undefined']
+    return dict(current_paired=True,current_defined=defined,effects=result,
+                history_eligible=not history_issues,history_defined=defined and not history_issues,
+                history_issues=history_issues)
+
+
+def effects(values):
+    """Only this run's paired endpoints enter the contrast and its denominator."""
     require(set(values)==set(ARMS) and all(map(isfinite,values.values())),'Missing terminal LPIPS')
     gap = values['11']-values['00']
-    reasons = list(issues)
+    reasons = []
     if gap <= TOL:
         reasons.append('nonpositive G' if gap<=0 else 'G within 1e-5')
     out = {}

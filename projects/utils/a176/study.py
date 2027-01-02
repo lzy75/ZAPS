@@ -205,7 +205,7 @@ def analyze(case, model, truth, kernel, prepared, parent, frozen, ledger, folder
     return evaluate(case,truth,payload,operator('cpu'),outputs,clean,anchor,frozen,ledger,checks,issues)
 
 
-def evaluate(case,truth,payload,op,outputs,clean,anchor,frozen,ledger,checks,issues):
+def evaluate(case,truth,payload,op,outputs,clean,anchor,frozen,ledger,checks,history_issues):
     # All model calls and all retries are over. No GT enters the sampler or its choices.
     start = monotonic()
     physical = physics.Physical(op,truth.shape[-1])
@@ -221,7 +221,7 @@ def evaluate(case,truth,payload,op,outputs,clean,anchor,frozen,ledger,checks,iss
                      A175={k:q[k]-v for k,v in frozen['terminal'][name].items()})
         checks[arm]['delta'] = delta
         if any(abs(v)>rules.TOL for group in delta.values() for v in group.values()):
-            issues.append('Archived quality mismatch '+name)
+            history_issues.append('Archived quality mismatch '+name)
     start = monotonic()
     sparse = physics.Evaluation(physical,truth,payload,
         lambda z,x:dict(raw_mse=float((z.double()-x.double()).square().mean())))
@@ -233,7 +233,7 @@ def evaluate(case,truth,payload,op,outputs,clean,anchor,frozen,ledger,checks,iss
     ledger['trajectory_seconds'] = monotonic()-start
     ledger['image_metric_calls'] = len(actual)+sum('lpips' in q for d in readouts.values() for q in d.values())
     ledger['clean_readouts'] = sum(map(len,readouts.values()))
-    contrasts = rules.effects({a:q['lpips'] for a,q in actual.items()},issues)
+    assessment = rules.assess(actual,ledger,history_issues)
     return dict(key=case['key'],case=case,ledger=ledger,physics=physical.proof,
-                terminal=actual,clean=readouts,checks=checks,issues=issues,effects=contrasts,
-                propagation=rules.separation(readouts,contrasts))
+                terminal=actual,clean=readouts,checks=checks,**assessment,
+                propagation=rules.separation(readouts,assessment['effects']))

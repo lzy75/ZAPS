@@ -15,6 +15,7 @@ from . import evidence as ev, rules
 from .trajectory import ARMS, SWAPS
 
 PRODUCTS = ('SUMMARY.txt','paired_per_image.csv','statistics.json')
+FLAGS = ('current_paired','current_defined','history_eligible','history_defined')
 
 
 def publish(root, files):
@@ -70,7 +71,10 @@ def tabulate(row):
                       background=base,jumps=n,policy=log['steps'][arm][0]['policy'],
                       source=log['source']['path'],case_seconds=row['wall_seconds'],
                       phase_seconds=rec['seconds'],actual_arm_F=rec['counts']['forwards'],
-                      G=e['G'],eligible=not row['issues'],undefined=' | '.join(e['undefined']),
+                      G=e['G'],current_undefined=' | '.join(e['undefined']),
+                      history_issues=' | '.join(row['history_issues']),
+                      source_reasons=' | '.join(log['source']['reasons']),
+                      **{k:row[k] for k in FLAGS},
                       **flat(row['terminal'][arm]))
         for window,w in e['windows'].items():
             result['joint_'+window] = w['joint']
@@ -82,22 +86,25 @@ def tabulate(row):
         yield result
 
 
-def rollup(group):
-    # Counts retain excluded rows in the denominator report. No ratio of averaged deltas.
-    total = len(group)
-    valid = [r for r in group if not r['effects']['undefined']]
-    out = dict(planned=total,parents_checked=sum(not r['issues'] for r in group),
-               defined=len(valid),undefined=[r['key'] for r in group if r not in valid],
-               descriptive_means_all={a:{k:mean(r['terminal'][a][k] for r in group)
-                                         for k in flat(group[0]['terminal'][a])} for a in ARMS},
-               windows={})
+def hits(group, flag):
+    out = {}
     for n in ('15','2','1'):
-        windows = [r['effects']['windows'][n] for r in valid]
-        out['windows'][n] = dict(
+        windows = [r['effects']['windows'][n] for r in group if r[flag]]
+        out[n] = dict(
             inject=sum(w['inject']['majority'] for w in windows),
             remove=sum(w['remove']['majority'] for w in windows),
             joint=sum(w['joint'] for w in windows))
     return out
+
+
+def rollup(group):
+    # Historical hits are a subset of current hits, using the same within-image contrasts.
+    return dict(planned=len(group),**{f:sum(r[f] for r in group) for f in FLAGS},
+                current_undefined=[r['key'] for r in group if not r['current_defined']],
+                history_ineligible=[r['key'] for r in group if not r['history_eligible']],
+                descriptive_means_all={a:{k:mean(r['terminal'][a][k] for r in group)
+                                           for k in flat(group[0]['terminal'][a])} for a in ARMS},
+                current_hits=hits(group,'current_defined'),history_hits=hits(group,'history_defined'))
 
 
 def summarize(rows,pin,elapsed,admission=None):
@@ -108,22 +115,24 @@ def summarize(rows,pin,elapsed,admission=None):
              'Historical A174 SR B-K0 LPIPS +0.0598624 (9/10 worse), motion B-K1 +0.0070099.',
              'Below: this run only. Each arm follows its own trajectory. G = LPIPS(11)-LPIPS(00).',
              '00 K0, 11 B, 01 K0 to B, 10 B to K0. _2 and _1 switch only the last two or one.',
-             'Inject = 01-00, remove = 11-10. Ratios only if both parents verified and G > 1e-5.',
+             'Inject = 01-00, remove = 11-10. Paired current runs, including cold, use G > 1e-5.',
+             'History counts restrict the same contrasts to verified A174 originals and A174/A175 reproduction.',
              'Each strict >50% hit is per image. NA retains raw deltas. No cross-task test.',
              'Metrics: PSNR/SSIM clipped uint8/255, LPIPS clipped FP32. Other MSEs on raw model scale.',
              'Ry = R0 + noise + cross. SR exact row/null. Motion periodic strong/weak proxy, rank unknown.']
     data = []
     for row in rows:
         log,q = row['ledger'],row['terminal']
-        require(set(q)==set(ARMS) and set(log['steps'])==set(ARMS),'Missing endpoint')
-        e = rules.effects({k:x['lpips'] for k,x in q.items()},row['issues'])
-        require(e==row['effects'],'Changed endpoint comparison')
+        assessment = rules.assess(q,log,row['history_issues'])
+        require(all(row[k]==v for k,v in assessment.items()),'Changed endpoint comparison')
+        e = assessment['effects']
         row['paired'] = comparison(row)
         charges.update(log['total'])
         physical.update(log['offline_cpu'])
         data.extend(tabulate(row))
         lines += ['',row['key']+' '+json.dumps(log['source'],ensure_ascii=False),
-                  'Parent checks '+json.dumps({k:{f:v for f,v in c.items() if f!='delta'}
+                  ' '.join(f'{f}={row[f]}' for f in FLAGS)+' history_issues='+json.dumps(row['history_issues']),
+                  'Historical parent checks '+json.dumps({k:{f:v for f,v in c.items() if f!='delta'}
                       for k,c in row['checks'].items()},sort_keys=True),
                   'F='+str(log['total']['forwards'])+' rejected F='+str(log['total']['rejected_F'])+
                   ' seconds=%.3f'%row['wall_seconds'],
@@ -147,8 +156,9 @@ def summarize(rows,pin,elapsed,admission=None):
     for task in ('super_resolution','motion_deblur'):
         group = [r for r in rows if r['case']['task']==task]
         cell = cells[task] = rollup(group)
-        lines += ['',task+' | parents verified %d/3 | defined %d/3 | hits '%(
-            cell['parents_checked'],cell['defined'])+json.dumps(cell['windows']),
+        lines += ['',task+' | '+' '.join(f"{f}={cell[f]}/{cell['planned']}" for f in FLAGS),
+            'current_hits '+json.dumps(cell['current_hits']),
+            'history_hits '+json.dumps(cell['history_hits']),
             'Descriptive means, all three | arm PSNR SSIM LPIPS']
         for arm,v in cell['descriptive_means_all'].items():
             lines.append(arm+' %.7f %.7f %.7f'%(v['psnr'],v['ssim'],v['lpips']))
